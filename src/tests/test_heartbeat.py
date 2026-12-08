@@ -1,0 +1,271 @@
+"""Tests for ``HeartbeatManager`` and worker heartbeat lifecycle integration."""
+
+import asyncio
+import contextlib
+import logging
+import threading
+import time
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, Mock
+
+import pytest
+from psycopg.sql import Identifier
+
+from litestar_saq import heartbeat
+from litestar_saq.base import Worker
+from litestar_saq.heartbeat import HeartbeatManager
+
+pytestmark = pytest.mark.anyio
+
+
+def test_signal_deduplication_and_tracking() -> None:
+    manager = HeartbeatManager(queue=Mock(), flush_interval=30.0)
+
+    manager.signal("job-123")
+    manager.signal("job-123")
+    manager.signal("job-456")
+
+    assert manager._pending == {"job-123", "job-456"}
+
+
+def test_signal_is_thread_safe() -> None:
+    manager = HeartbeatManager(queue=Mock(), flush_interval=30.0)
+
+    def signal_from_thread(job_id: str) -> None:
+        for _ in range(100):
+            manager.signal(job_id)
+
+    threads = [threading.Thread(target=signal_from_thread, args=(f"job-{i}",)) for i in range(10)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(manager._pending) == 10
+
+
+def test_register_and_unregister_job() -> None:
+    manager = HeartbeatManager(queue=Mock(), flush_interval=30.0)
+    job_mock = Mock(id="job-123")
+
+    manager.register_job(job_mock)
+    manager.signal("job-123")
+    assert manager._jobs["job-123"] is job_mock
+
+    manager.unregister_job("job-123")
+    assert "job-123" not in manager._jobs
+    assert "job-123" not in manager._pending
+
+    manager.unregister_job("nonexistent")
+
+
+def test_start_creates_idempotent_daemon_thread_and_stops_cleanly(caplog: pytest.LogCaptureFixture) -> None:
+    manager = HeartbeatManager(queue=Mock(), flush_interval=30.0)
+
+    with caplog.at_level(logging.ERROR, logger="litestar_saq.heartbeat"):
+        manager.start()
+        first_thread = manager._thread
+        manager.start()
+
+        try:
+            assert first_thread is not None
+            assert manager._thread is first_thread
+            assert first_thread.daemon is True
+            assert first_thread.name == "heartbeat-manager"
+            assert first_thread.is_alive()
+        finally:
+            manager.stop()
+
+    assert not first_thread.is_alive()
+    assert caplog.text == ""
+
+
+async def test_astop_stops_without_blocking_event_loop(caplog: pytest.LogCaptureFixture) -> None:
+    loop = asyncio.get_running_loop()
+    manager = HeartbeatManager(queue=Mock(), flush_interval=30.0, loop=loop)
+
+    with caplog.at_level(logging.ERROR, logger="litestar_saq.heartbeat"):
+        manager.start()
+        thread = manager._thread
+        assert thread is not None
+        assert thread.is_alive()
+        await manager.astop()
+
+    assert not thread.is_alive()
+    assert caplog.text == ""
+
+
+def test_stop_without_start_is_noop() -> None:
+    HeartbeatManager(queue=Mock(), flush_interval=30.0).stop()
+
+
+async def test_flush_updates_registered_jobs_and_skips_ghosts() -> None:
+    manager = HeartbeatManager(queue=Mock(), flush_interval=30.0)
+    job1 = AsyncMock(id="job-1")
+    job2 = AsyncMock(id="job-2")
+    job1.update.side_effect = RuntimeError("Connection lost")
+
+    manager.register_job(job1)
+    manager.register_job(job2)
+    manager.signal("job-1")
+    manager.signal("job-2")
+    manager.signal("job-ghost")
+
+    await manager._flush()
+
+    assert manager._pending == set()
+    job1.update.assert_called_once()
+    job2.update.assert_called_once()
+
+
+async def test_flush_no_op_when_pending_empty() -> None:
+    await HeartbeatManager(queue=Mock(), flush_interval=30.0)._flush()
+
+
+def test_manager_thread_runs_flush_loop_and_deduplicates() -> None:
+    manager = HeartbeatManager(queue=Mock(), flush_interval=0.05)
+    job1 = AsyncMock(id="job-1")
+    manager.register_job(job1)
+    manager.start()
+
+    try:
+        for _ in range(5):
+            manager.signal("job-1")
+            time.sleep(0.005)
+        time.sleep(0.12)
+        assert 1 <= job1.update.call_count <= 3
+    finally:
+        manager.stop()
+
+
+async def test_manager_dispatches_flush_on_owner_event_loop() -> None:
+    owner_loop = asyncio.get_running_loop()
+    observed_loops: list[asyncio.AbstractEventLoop] = []
+
+    async def record_loop() -> None:
+        observed_loops.append(asyncio.get_running_loop())
+
+    job = Mock(id="job-loop")
+    job.update = AsyncMock(side_effect=record_loop)
+
+    manager = HeartbeatManager(queue=Mock(), flush_interval=0.03, loop=owner_loop)
+    manager.register_job(job)
+    manager.signal("job-loop")
+    manager.start()
+
+    try:
+        await asyncio.sleep(0.1)
+    finally:
+        await manager.astop()
+
+    assert observed_loops
+    assert all(seen is owner_loop for seen in observed_loops)
+
+
+async def test_batch_update_postgres_preserves_non_active_status() -> None:
+    executed: list[tuple[str, dict[str, Any]]] = []
+
+    class FakeConn:
+        @contextlib.asynccontextmanager
+        async def transaction(self) -> Any:
+            yield
+
+        async def execute(self, statement: Any, params: dict[str, Any]) -> None:
+            executed.append((statement.as_string(None), params))
+
+    class FakePool:
+        @contextlib.asynccontextmanager
+        async def connection(self) -> Any:
+            yield FakeConn()
+
+    queue = MagicMock()
+    queue.jobs_table = Identifier("saq_jobs")
+    queue.pool = FakePool()
+    queue.serialize.return_value = b"{}"
+
+    job = Mock(id="saq:job:default:k1", key="k1", scheduled=0, touched=0, status="active")
+    manager = HeartbeatManager(queue=queue)
+    await manager._batch_update_postgres([job])
+
+    assert len(executed) == 1
+    sql_text, params = executed[0]
+    assert "AND status = 'active'" in sql_text
+    assert "status = %(status)s" not in sql_text
+    assert params == {"job": b"{}", "key": "k1", "scheduled": 0}
+
+
+async def test_batch_update_redis_pipelines_and_notifies_concurrently() -> None:
+    pipe = MagicMock()
+    pipe.set = Mock()
+    pipe.execute = AsyncMock()
+
+    @contextlib.asynccontextmanager
+    async def fake_pipeline(*, transaction: bool = True) -> Any:
+        assert transaction is True
+        yield pipe
+
+    queue = MagicMock()
+    queue.redis.pipeline = fake_pipeline
+    queue.serialize.side_effect = lambda j: f"data-{j.id}"
+    queue.notify = AsyncMock(side_effect=[None, RuntimeError("notify error")])
+
+    job1 = Mock(id="j1", touched=0)
+    job2 = Mock(id="j2", touched=0)
+    manager = HeartbeatManager(queue=queue)
+    await manager._batch_update_redis([job1, job2])
+
+    assert pipe.set.call_count == 2
+    pipe.execute.assert_awaited_once()
+    assert queue.notify.await_count == 2
+
+
+@pytest.mark.parametrize(("kwargs", "expected_interval"), [({}, 30.0), ({"flush_interval": 60.0}, 60.0)])
+def test_flush_interval_configuration(kwargs: dict[str, Any], expected_interval: float) -> None:
+    manager = HeartbeatManager(queue=Mock(), **kwargs)
+    assert manager._flush_interval == expected_interval
+
+
+def test_heartbeat_manager_in_all() -> None:
+    assert heartbeat.__all__ == ("HeartbeatManager",)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected_enabled", "expected_interval"),
+    [
+        ({}, True, 30.0),
+        ({"enable_heartbeat_manager": True, "heartbeat_flush_interval": 15.0}, True, 15.0),
+        ({"enable_heartbeat_manager": False}, False, 30.0),
+    ],
+)
+def test_worker_heartbeat_configuration(
+    kwargs: dict[str, Any], expected_enabled: bool, expected_interval: float
+) -> None:
+    async def dummy_task(_ctx: dict[str, Any]) -> None:
+        return None
+
+    worker = Worker(queue=Mock(), functions=[dummy_task], **kwargs)
+    assert worker._enable_heartbeat_manager is expected_enabled
+    assert worker._heartbeat_flush_interval == expected_interval
+    assert worker._heartbeat_manager is None
+
+
+async def test_worker_starts_injects_and_stops_heartbeat_manager() -> None:
+    async def dummy_task(_ctx: dict[str, Any]) -> None:
+        return None
+
+    worker = Worker(queue=Mock(), functions=[dummy_task], enable_heartbeat_manager=True, separate_process=True)
+
+    await worker.on_app_startup()
+    manager = worker._heartbeat_manager
+    assert manager is not None
+    assert manager._owner_loop is asyncio.get_running_loop()
+    assert manager._thread is not None
+    assert manager._thread.is_alive()
+
+    ctx: dict[str, Any] = {}
+    await worker._inject_heartbeat_manager(ctx)
+    assert ctx["heartbeat_manager"] is manager
+
+    await worker.on_app_shutdown()
+    assert worker._heartbeat_manager is None
+    assert not manager._thread.is_alive()

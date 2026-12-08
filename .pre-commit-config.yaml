@@ -1,39 +1,51 @@
 default_language_version:
   python: "3"
+
 repos:
+  - repo: local
+    hooks:
+      - id: no-future-annotations
+        name: forbid from __future__ import annotations
+        entry: python3 tools/hooks/no_future_annotations.py
+        language: system
+        types: [python]
+
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v4.4.0
+    rev: v4.5.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
       - id: check-ast
       - id: check-case-conflict
       - id: check-toml
+      - id: check-yaml
       - id: debug-statements
       - id: end-of-file-fixer
       - id: mixed-line-ending
       - id: trailing-whitespace
-  - repo: https://github.com/charliermarsh/ruff-pre-commit
-    rev: "v0.15.15"
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
     hooks:
-      # Run the linter.
-    - id: ruff
-      types_or: [ python, pyi ]
-      args: [ --fix ]
-    # Run the formatter.
-    - id: ruff-format
-      types_or: [ python, pyi ]
+      - id: ruff-check
+        types_or: [python, pyi]
+        args: [--fix]
+      - id: ruff-format
+        types_or: [python, pyi]
+
+  - repo: https://github.com/python-formate/flake8-dunder-all
+    rev: v0.6.0
+    hooks:
+      - id: ensure-dunder-all
+        args: [--use-tuple]
+        exclude: ^(src/tests|tools|examples)/
+
   - repo: https://github.com/codespell-project/codespell
-    rev: v2.4.2
+    rev: v2.4.3
     hooks:
       - id: codespell
-        exclude: "uv.lock|package.json|package-lock.json"
-        additional_dependencies:
-          - tomli
-  - repo: https://github.com/sphinx-contrib/sphinx-lint
-    rev: "v1.0.2"
-    hooks:
-      - id: sphinx-lint
+        exclude: uv\.lock

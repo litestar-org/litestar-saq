@@ -4,12 +4,9 @@ Contribution guide
 Setting up the environment
 --------------------------
 
-1. Install `PDM <https://pdm.fming.dev/latest/>`_
-2. Run ``pdm install -G:all`` to create a `virtual environment <https://docs.python.org/3/tutorial/venv.html>`_ and install
-   the dependencies
-3. If you're working on the documentation and need to build it locally, install the extra dependencies with ``pdm install -G:docs``
-4. Install `pre-commit <https://pre-commit.com/>`_
-5. Run ``pre-commit install`` to install pre-commit hooks
+1. Install `uv <https://docs.astral.sh/uv/>`_
+2. Run ``make install`` (or ``uv sync --all-extras --dev``) to create a virtual environment and install all development dependencies
+3. Install Git hooks with ``uv run prek install``
 
 Code contributions
 ------------------
@@ -17,62 +14,29 @@ Code contributions
 Workflow
 ++++++++
 
-1. `Fork <https://github.com/cofin/litestar-saq/fork>`_ the `Advanced Alchemy repository <https://github.com/cofin/litestar-saq>`_
+1. `Fork <https://github.com/cofin/litestar-saq/fork>`_ the `litestar-saq repository <https://github.com/cofin/litestar-saq>`_
 2. Clone your fork locally with git
 3. `Set up the environment <#setting-up-the-environment>`_
 4. Make your changes
-5. (Optional) Run ``pre-commit run --all-files`` to run linters and formatters. This step is optional and will be executed
-   automatically by git before you make a commit, but you may want to run it manually in order to apply fixes
-6. Commit your changes to git
+5. Run ``make lint`` and ``make test`` to verify formatting, typing, slots, workflow security, and tests
+6. Commit your changes using Conventional Commits
 7. Push the changes to your fork
-8. Open a `pull request <https://docs.github.com/en/pull-requests>`_. Give the pull request a descriptive title
-   indicating what it changes. If it has a corresponding open issue, the issue number should be included in the title as
-   well. For example a pull request that fixes issue ``bug: Increased stack size making it impossible to find needle #100``
-   could be titled ``fix(#100): Make needles easier to find by applying fire to haystack``
-
-.. tip:: Pull requests and commits all need to follow the
-    `Conventional Commit format <https://www.conventionalcommits.org>`_
+8. Open a `pull request <https://github.com/cofin/litestar-saq/pulls>`_ with a Conventional Commit title
 
 Guidelines for writing code
-----------------------------
+---------------------------
 
-- All code should be fully `typed <https://peps.python.org/pep-0484/>`_. This is enforced via
-  `mypy <https://mypy.readthedocs.io/en/stable/>`_.
-- All code should be tested. This is enforced via `pytest <https://docs.pytest.org/en/stable/>`_.
-- All code should be properly formatted. This is enforced via `black <https://black.readthedocs.io/en/stable/>`_ and `Ruff <https://beta.ruff.rs/docs/>`_.
-
-Writing and running tests
-+++++++++++++++++++++++++
-
-.. todo:: Write this section
-
-Project documentation
----------------------
-
-The documentation is located in the ``/docs`` directory and is `ReST <https://docutils.sourceforge.io/rst.html>`_ and
-`Sphinx <https://www.sphinx-doc.org/en/master/>`_. If you're unfamiliar with any of those,
-`ReStructuredText primer <https://www.sphinx-doc.org/en/master/lib/usage/restructuredtext/basics.html>`_ and
-`Sphinx quickstart <https://www.sphinx-doc.org/en/master/lib/usage/quickstart.html>`_ are recommended reads.
-
-Running the docs locally
-++++++++++++++++++++++++
-
-To run or build the docs locally, you need to first install the required dependencies:
-
-``pdm install -G:docs``
-
-Then you can serve the documentation with ``make docs-serve``, or build them with ``make docs``.
+- Supports Python 3.11 through 3.15
+- All code should be strictly typed, verified by ``mypy`` and ``pyright``
+- Format and lint with ``ruff`` via ``make fix`` and ``make lint``
+- Preserve ``__slots__`` compatibility, verified by ``slotscheck``
+- Avoid ``from __future__ import annotations`` so runtime annotations remain directly resolvable by Litestar
+- Audit GitHub Actions workflows with ``zizmor`` via ``make zizmor``
 
 Creating a new release
 ----------------------
 
-1. Increment the version in `pyproject.toml <https://github.com/cofin/litestar-saq/blob/main/pyproject.toml>`_.
-    .. note:: The version should follow `semantic versioning <https://semver.org/>`_ and `PEP 440 <https://www.python.org/dev/peps/pep-0440/>`_.
-2. `Draft a new release <https://github.com/cofin/litestar-saq/releases/new>`_ on GitHub
-
-   * Use ``vMAJOR.MINOR.PATCH`` (e.g. ``v1.2.3``) as both the tag and release title
-   * Fill in the release description. You can use the "Generate release notes" function to get a draft for this
-3. Commit your changes and push to ``main``
-4. Publish the release
-5. Go to `Actions <https://github.com/cofin/litestar-saq/actions>`_ and approve the release workflow
-6. Check that the workflow runs successfully
+1. Bump the version and build distributions with ``make release bump=patch|minor|major``
+2. Open and merge the release pull request into ``main``
+3. `Draft and publish a GitHub release <https://github.com/cofin/litestar-saq/releases/new>`_ tagged ``vMAJOR.MINOR.PATCH`` matching ``pyproject.toml``
+4. Approve the ``release`` environment deployment in GitHub Actions to publish to PyPI

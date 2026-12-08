@@ -1,0 +1,184 @@
+"""Tests for queue and plugin configuration objects."""
+
+import importlib
+import types
+from typing import Any, cast
+
+import pytest
+from litestar.di import NamedDependency
+from litestar.exceptions import ImproperlyConfiguredException
+from saq.queue.http import HttpQueue
+
+import litestar_saq.exceptions
+from litestar_saq import HttpQueueOptions, PostgresQueueOptions, QueueConfig, SAQConfig, startup_logger
+
+
+async def sample_task(_ctx: dict[str, Any]) -> str:
+    return "ok"
+
+
+def test_postgres_pool_defaults_sets_autocommit(monkeypatch: pytest.MonkeyPatch) -> None:
+    class DummyPool:
+        def __init__(self) -> None:
+            self.kwargs: dict[str, Any] | None = None
+
+    dummy_module = types.SimpleNamespace(AsyncConnectionPool=DummyPool)
+
+    def fake_import_module(path: str) -> types.ModuleType:
+        if path == "psycopg_pool":
+            return cast("types.ModuleType", dummy_module)
+        return importlib.import_module(path)
+
+    monkeypatch.setattr("litestar_saq.config.import_module", fake_import_module)
+
+    config = QueueConfig(dsn="postgresql://user:pass@localhost/db")
+    config.broker_instance = DummyPool()
+    config._ensure_postgres_pool_defaults()
+
+    pool = cast("DummyPool", config.broker_instance)
+    assert pool.kwargs is not None
+    assert pool.kwargs["autocommit"] is True
+
+
+@pytest.mark.parametrize("dsn", ["postgresql://user:pass@localhost/db", "postgres://user:pass@localhost/db"])
+def test_postgres_dsn_schemes_supported(dsn: str) -> None:
+    config = QueueConfig(dsn=dsn, name="pg-queue")
+    broker = config.get_broker()
+
+    assert broker is not None
+    assert config.broker_type == "postgres"
+
+
+def test_broker_options_does_not_mutate_user_dict() -> None:
+    user_options: dict[str, Any] = {"jobs_table": "custom_jobs"}
+    config = QueueConfig(dsn="postgresql://user:pass@localhost/db", broker_options=user_options)
+
+    resolved = config._broker_options
+
+    assert resolved["manage_pool_lifecycle"] is True
+    assert resolved["jobs_table"] == "custom_jobs"
+    assert "manage_pool_lifecycle" not in user_options
+
+
+def test_broker_options_leaves_user_pool_unmanaged_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    class DummyPool:
+        kwargs: dict[str, Any] = {"autocommit": True}
+
+    dummy_module = types.SimpleNamespace(AsyncConnectionPool=DummyPool)
+    monkeypatch.setattr(
+        "litestar_saq.config.import_module",
+        lambda path: dummy_module if path == "psycopg_pool" else importlib.import_module(path),
+    )
+
+    config = QueueConfig(broker_instance=DummyPool())
+    assert "manage_pool_lifecycle" not in config._broker_options
+
+
+def test_broker_type_detection_with_async_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    class DummyAsyncRedis:
+        pass
+
+    dummy_module = types.SimpleNamespace(Redis=DummyAsyncRedis)
+    monkeypatch.setattr(
+        "litestar_saq.config.import_module",
+        lambda path: dummy_module if path == "redis.asyncio" else importlib.import_module(path),
+    )
+
+    config = QueueConfig(dsn="redis://localhost:6379/0")
+    config.broker_instance = DummyAsyncRedis()
+
+    assert config.broker_type == "redis"
+
+
+def test_http_queue_built_without_double_wrapping() -> None:
+    options: HttpQueueOptions = {"max_retries": 5, "retry_delay": 0.5, "retry_jitter": False}
+    cfg = SAQConfig(
+        queue_configs=[QueueConfig(dsn="http://localhost:8080/proxy", name="remote", broker_options=options)]
+    )
+
+    queue = cfg.get_queues().get("remote")
+
+    assert isinstance(queue, HttpQueue)
+    assert queue.url == "http://localhost:8080/proxy"
+    assert queue.name == "remote"
+    assert queue.max_retries == 5
+    assert queue.retry_delay == 0.5
+    assert queue.retry_jitter is False
+    assert "dump" not in queue.session_kwargs
+    assert "load" not in queue.session_kwargs
+
+
+def test_http_queue_broker_instance_reused_directly() -> None:
+    existing = HttpQueue("https://queue.example.com/proxy", name="remote")
+    cfg = SAQConfig(queue_configs=[QueueConfig(broker_instance=existing, name="remote")])
+
+    assert cfg.get_queues().get("remote") is existing
+
+
+@pytest.mark.parametrize("hook_field", ["startup", "shutdown", "before_process", "after_process"])
+def test_bare_string_lifecycle_hook_imports_function(hook_field: str) -> None:
+    config = QueueConfig(dsn="redis://localhost:6379/0", **{hook_field: "litestar_saq.hooks.startup_logger"})
+
+    assert getattr(config, hook_field) == [startup_logger]
+
+
+def test_task_alias_tuples_preserved_and_resolved() -> None:
+    config = QueueConfig(
+        dsn="redis://localhost:6379/0",
+        tasks=[
+            ("direct_alias", sample_task),
+            ("string_alias", "tests.test_config.sample_task"),
+            "tests.test_config.sample_task",
+        ],
+    )
+
+    assert config.tasks == [("direct_alias", sample_task), ("string_alias", sample_task), sample_task]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({}, "Must specify either"),
+        ({"dsn": "redis://localhost:6379/0", "broker_instance": object()}, "Cannot specify both"),
+    ],
+)
+def test_queue_config_connection_validation(kwargs: dict[str, Any], match: str) -> None:
+    with pytest.raises(ImproperlyConfiguredException, match=match):
+        QueueConfig(**kwargs)
+
+
+def test_signature_namespace_includes_named_dependency() -> None:
+    cfg = SAQConfig()
+    assert cfg.signature_namespace["NamedDependency"] is NamedDependency
+
+
+def test_postgres_queue_options_excludes_deprecated_lock_options() -> None:
+    assert "job_lock_keyspace" not in PostgresQueueOptions.__annotations__
+    assert "job_lock_sweep" not in PostgresQueueOptions.__annotations__
+
+
+def test_background_task_error_not_importable() -> None:
+    assert not hasattr(litestar_saq.exceptions, "BackgroundTaskError")
+
+
+def test_should_enable_otel_raises_when_forced_without_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("litestar_saq.config.OPENTELEMETRY_INSTALLED", False)
+    cfg = SAQConfig(enable_otel=True)
+
+    with pytest.raises(ImproperlyConfiguredException, match="opentelemetry is not installed"):
+        cfg.should_enable_otel()
+
+
+def test_filter_delete_queues_prunes_configs_and_instances() -> None:
+    cfg = SAQConfig(
+        queue_configs=[
+            QueueConfig(dsn="redis://localhost:6379/0", name="alpha"),
+            QueueConfig(dsn="redis://localhost:6379/0", name="beta"),
+        ]
+    )
+    cfg.get_queues()
+    cfg.filter_delete_queues(["beta"])
+
+    assert [qc.name for qc in cfg.queue_configs] == ["beta"]
+    assert cfg.queue_instances is not None
+    assert list(cfg.queue_instances) == ["beta"]

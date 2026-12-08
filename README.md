@@ -1,15 +1,21 @@
 # Litestar SAQ
 
+Litestar integration for [SAQ (Simple Async Queue)](https://github.com/tobymao/saq). Requires Python 3.11+, Litestar 2.25+, and SAQ 0.26.5+.
+
 ## Installation
 
 ```shell
 pip install litestar-saq
 ```
 
-For OpenTelemetry support:
+Optional extras:
 
 ```shell
-pip install litestar-saq[otel]
+pip install "litestar-saq[redis]"    # Redis backend
+pip install "litestar-saq[hiredis]"  # Fast Redis parser
+pip install "litestar-saq[psycopg]"  # PostgreSQL backend (psycopg 3)
+pip install "litestar-saq[http]"     # HTTP queue backend (aiohttp)
+pip install "litestar-saq[otel]"     # OpenTelemetry instrumentation
 ```
 
 ## Usage
@@ -17,99 +23,96 @@ pip install litestar-saq[otel]
 Here is a basic application that demonstrates how to use the plugin.
 
 ```python
-from litestar import Litestar
-from litestar_saq import QueueConfig, SAQConfig, SAQPlugin
+from litestar import Controller, Litestar, get
+from litestar.di import NamedDependency
+from saq.types import QueueInfo
+
+from litestar_saq import QueueConfig, SAQConfig, SAQPlugin, TaskQueues
+
+
+class SampleController(Controller):
+    @get("/samples")
+    async def queue_info(self, task_queues: NamedDependency[TaskQueues]) -> QueueInfo:
+        queue = task_queues.get("samples")
+        return await queue.info()
+
 
 saq = SAQPlugin(
     config=SAQConfig(
         use_server_lifespan=True,
         queue_configs=[
-            QueueConfig(name="samples", dsn="redis://localhost:6379/0")
+            QueueConfig(name="samples", dsn="redis://localhost:6379/0"),
         ],
-    )
+    ),
 )
-app = Litestar(plugins=[saq])
+app = Litestar(plugins=[saq], route_handlers=[SampleController])
 ```
 
-You can start a background worker with the following command now:
+Supported DSN schemes include `redis://` (`rediss://`, `redis+unix://`), `postgresql://`, `postgres://`, and `http://` (`https://`).
+
+Start background workers with the Litestar CLI:
 
 ```shell
 litestar --app-dir=examples/ --app basic:app workers run
-Using Litestar app from env: 'basic:app'
-Starting SAQ Workers ──────────────────────────────────────────────────────────────────
-INFO - 2023-10-04 17:39:03,255 - saq - worker - Worker starting: Queue<redis=Redis<ConnectionPool<Connection<host=localhost,port=6379,db=0>>>, name='samples'>
-INFO - 2023-10-04 17:39:06,545 - saq - worker - Worker shutting down
 ```
 
-You can also start the process for only specific queues. This is helpful if you want separated processes working on different queues instead of combining them.
+Run workers for specific queues only:
 
 ```shell
-litestar --app-dir=examples/ --app basic:app workers run --queues sample
-Using Litestar app from env: 'basic:app'
-Starting SAQ Workers ──────────────────────────────────────────────────────────────────
-INFO - 2023-10-04 17:39:03,255 - saq - worker - Worker starting: Queue<redis=Redis<ConnectionPool<Connection<host=localhost,port=6379,db=0>>>, name='samples'>
-INFO - 2023-10-04 17:39:06,545 - saq - worker - Worker shutting down
+litestar --app-dir=examples/ --app basic:app workers run --queues samples
 ```
 
-If you are starting the process for only specific queues and still want to read from the other queues or enqueue a task into another queue that was not initialized in your worker or is found somewhere else, you can do so like here
+When running workers scoped to a subset of queues, you can still inspect or enqueue to another queue directly using `Queue.from_url`:
 
 ```python
 import os
 from saq import Queue
 
-def get_queue_directly(queue_name: str, redis_url: str) -> Queue:
-    return Queue.from_url(redis_url, name=queue_name)
-
-redis_url = os.getenv("REDIS_URL")
-queue = get_queue_directly("queue-in-other-process", redis_url)
-
-# Get queue info
+redis_url = os.environ["REDIS_URL"]
+queue = Queue.from_url(redis_url, name="queue-in-other-process")
 info = await queue.info(jobs=True)
-
-# Enqueue new task
 await queue.enqueue("task_name", arg1="value1")
 ```
 
 ## Monitored Jobs
 
-For long-running tasks, use the `monitored_job` decorator to automatically send heartbeats and prevent SAQ from marking jobs as stuck:
+For long-running tasks, use the `monitored_job` decorator to send batched heartbeats through the worker's `HeartbeatManager` and prevent SAQ from marking active jobs as stuck:
 
 ```python
 from litestar_saq import monitored_job
 
-@monitored_job()  # Auto-calculates interval from job.heartbeat
+
+@monitored_job()
 async def long_running_task(ctx):
     await process_large_dataset()
     return {"status": "complete"}
 
-@monitored_job(interval=30.0)  # Explicit 30-second interval
+
+@monitored_job(interval=30.0)
 async def train_model(ctx, model_id: str):
+    model = await load_model(model_id)
     for epoch in range(100):
         await train_epoch(model)
     return {"model_id": model_id}
 ```
 
+Customize batch flushing per queue via `QueueConfig(enable_heartbeat_manager=True, heartbeat_flush_interval=30.0)`.
+
 ## OpenTelemetry Integration
 
-litestar-saq supports optional OpenTelemetry instrumentation for distributed tracing.
-
-### Configuration
+`litestar-saq` supports optional OpenTelemetry instrumentation for distributed tracing.
 
 ```python
-from litestar_saq import SAQConfig, QueueConfig
+from litestar_saq import QueueConfig, SAQConfig
 
 config = SAQConfig(
     queue_configs=[QueueConfig(dsn="redis://localhost:6379/0")],
-    enable_otel=None,  # Auto-detect (default) - enabled if OTEL installed AND Litestar OpenTelemetryPlugin is active
-    # enable_otel=True,  # Force enable (raises error if not installed)
-    # enable_otel=False,  # Force disable
+    enable_otel=None,
 )
 ```
 
-When enabled, the plugin creates:
+- `enable_otel=None` (default): auto-detects `opentelemetry` and Litestar's `OpenTelemetryPlugin` on the app.
+- `enable_otel=True`: forces instrumentation on (raises `ImproperlyConfiguredException` when `opentelemetry` is missing).
+- `enable_otel=False`: forces instrumentation off.
 
-- **CONSUMER spans** for job processing
-- **PRODUCER spans** for job enqueue operations
-- **Automatic context propagation** across process boundaries
-
-Spans follow [OpenTelemetry messaging semantic conventions](https://opentelemetry.io/docs/specs/semconv/messaging/) with `messaging.system = "saq"`.
+When enabled, the plugin creates `CONSUMER` spans for job processing and `PRODUCER` spans via `InstrumentedQueue` with W3C trace context propagated in job metadata before enqueueing, following OpenTelemetry messaging semantic conventions (`messaging.system = "saq"`).

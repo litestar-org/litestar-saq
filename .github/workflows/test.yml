@@ -13,45 +13,53 @@ on:
       os:
         required: false
         type: string
-        default: "ubuntu-latest"
+        default: ubuntu-latest
       timeout:
         required: false
         type: number
         default: 60
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ${{ inputs.os }}
     timeout-minutes: ${{ inputs.timeout }}
+    env:
+      PYTHON_VERSION: ${{ inputs.python-version }}
     defaults:
       run:
         shell: bash
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Set up Python
-        run: uv python install ${{ inputs.python-version }}
+        run: uv python install "$PYTHON_VERSION"
 
       - name: Install dependencies
-        run: uv sync --all-extras --dev
+        run: uv sync --all-extras --dev --python "$PYTHON_VERSION"
 
-      - name: Set PYTHONPATH
-        run: echo "PYTHONPATH=$PWD" >> $GITHUB_ENV
-
-      - name: Test
+      - name: Run tests
         if: ${{ !inputs.coverage }}
         run: uv run pytest --dist "loadgroup" -m "" -n 2
 
-      - name: Test with coverage
+      - name: Run tests with coverage
         if: ${{ inputs.coverage }}
         run: uv run pytest --dist "loadgroup" -m "" --cov=litestar_saq --cov-report=xml -n 2
 
-      - uses: actions/upload-artifact@v7
+      - name: Upload coverage artifact
         if: ${{ inputs.coverage }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-xml
           path: coverage.xml
