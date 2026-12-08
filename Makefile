@@ -135,7 +135,7 @@ pre-release: setup-env                              ## Start a pre-release: make
 .PHONY: clean
 clean:                                              ## Cleanup temporary build artifacts
 	@echo "${INFO} Cleaning working directory..."
-	@rm -rf .pytest_cache .ruff_cache .hypothesis build/ dist/ .eggs/ .coverage .coverage.* coverage.xml coverage.json htmlcov/ src/tests/.pytest_cache .mypy_cache >/dev/null 2>&1
+	@rm -rf .pytest_cache .ruff_cache .hypothesis build/ dist/ site/ .cache/ .eggs/ .coverage .coverage.* coverage.xml coverage.json htmlcov/ src/tests/.pytest_cache .mypy_cache >/dev/null 2>&1
 	@find . \( -path ./.venv -o -path ./.git \) -prune -o -name '*.egg-info' -prune -exec rm -rf {} + >/dev/null 2>&1
 	@find . \( -path ./.venv -o -path ./.git \) -prune -o -type f \( -name '*.egg' -o -name '*.pyc' -o -name '*.pyo' -o -name '*~' \) -exec rm -f {} + >/dev/null 2>&1
 	@find . \( -path ./.venv -o -path ./.git \) -prune -o -type d \( -name '__pycache__' -o -name '.ipynb_checkpoints' \) -prune -exec rm -rf {} + >/dev/null 2>&1
@@ -235,5 +235,23 @@ fix:                                                ## Run ruff auto-fixes and f
 .PHONY: lint
 lint: prek type-check slotscheck zizmor             ## Run all linting checks
 
+# =============================================================================
+# Documentation
+# =============================================================================
+
+.PHONY: docs
+docs:                                               ## Build Zensical documentation into site/
+	@echo "${INFO} Building documentation..."
+	@uv run zensical build --clean
+	@echo "${OK} Documentation build complete"
+
+.PHONY: docs-serve
+docs-serve:                                         ## Serve documentation locally with live reload
+	@uv run zensical serve
+
+.PHONY: docs-clean
+docs-clean:                                         ## Remove generated documentation output
+	@rm -rf site/ .cache/
+
 .PHONY: check-all
-check-all: lint coverage build                      ## Run all checks (lint, coverage, build)
+check-all: lint coverage docs build                 ## Run all checks (lint, coverage, docs, build)

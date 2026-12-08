@@ -46,4 +46,4 @@ Run workers for specific queues only:
 litestar --app-dir=examples/ --app basic:app workers run --queues samples
 ```
 
-See the [examples](examples/) directory for full Redis, PostgreSQL, task enqueueing, and lifecycle hook examples.
+See the [documentation](https://litestar-org.github.io/litestar-saq/) and [examples](examples/) directory for full Redis, PostgreSQL, HTTP, lifecycle hook, monitored job, and OpenTelemetry guides.

@@ -55,25 +55,40 @@ class PostgresQueueOptions(TypedDict, total=False):
     """Options for SAQ's PostgreSQL queue backend."""
 
     versions_table: NotRequired[str]
+    """Schema migration tracking table name (SAQ default: ``saq_versions``)."""
     jobs_table: NotRequired[str]
+    """Table storing enqueued and completed jobs (SAQ default: ``saq_jobs``)."""
     stats_table: NotRequired[str]
+    """Table storing worker heartbeats and metadata (SAQ default: ``saq_stats``)."""
     min_size: NotRequired[int]
+    """Minimum number of connections maintained by the queue pool."""
     max_size: NotRequired[int]
+    """Maximum number of connections maintained by the queue pool."""
     saq_lock_keyspace: NotRequired[int]
+    """Advisory lock namespace separating independent SAQ deployments."""
     priorities: NotRequired[tuple[int, int]]
+    """Inclusive ``(min_priority, max_priority)`` bounds accepted by the queue."""
     swept_error_message: NotRequired[str]
+    """Error message assigned when sweeping stuck jobs."""
     manage_pool_lifecycle: NotRequired[bool]
+    """Open and close the ``AsyncConnectionPool`` with queue connect/disconnect."""
 
 
 class HttpQueueOptions(TypedDict, total=False):
     """Options for SAQ's HTTP queue backend."""
 
     session_callback: NotRequired[Callable[[], Awaitable[Any]]]
+    """Async factory returning a configured ``aiohttp.ClientSession``."""
     swept_error_message: NotRequired[str]
+    """Error message assigned when sweeping stuck jobs."""
     max_retries: NotRequired[int]
+    """Maximum retry attempts for failed HTTP queue requests."""
     retry_delay: NotRequired[float]
+    """Initial delay in seconds before retrying a failed HTTP request."""
     retry_backoff: NotRequired[float]
+    """Exponential backoff multiplier applied between HTTP retries."""
     retry_jitter: NotRequired[bool]
+    """Add random jitter to HTTP retry delays when ``True``."""
 
 
 @dataclass(slots=True)

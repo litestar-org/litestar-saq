@@ -1,0 +1,189 @@
+:root,
+[data-md-color-scheme="default"] {
+  --md-default-bg-color: #ffffff;
+  --md-default-bg-color--light: #f8fafc;
+  --md-default-fg-color: #0f172a;
+  --md-default-fg-color--light: #334155;
+  --md-default-fg-color--lighter: #475569;
+  --md-default-fg-color--lightest: rgba(15, 23, 42, 0.08);
+  --md-primary-fg-color: #0f172a;
+  --md-primary-bg-color: #f8fafc;
+  --md-typeset-color: #0f172a;
+  --md-typeset-a-color: #1d4ed8;
+  --md-accent-fg-color: #9a6700;
+  --md-code-bg-color: #f8fafc;
+  --md-code-fg-color: #0f172a;
+  --ls-gold: #edb641;
+  --ls-border: #e2e8f0;
+  --ls-surface-card: #f8fafc;
+  --ls-inline-code-bg: #f1f5f9;
+  --ls-inline-code-fg: #1e293b;
+  --ls-link-code-bg: #eff6ff;
+  --ls-link-code-border: #bfdbfe;
+  --ls-link-code-fg: #1d4ed8;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #0f172a;
+  --md-default-bg-color--light: #121521;
+  --md-default-fg-color: #f1f5f9;
+  --md-default-fg-color--light: #cbd5e1;
+  --md-default-fg-color--lighter: #94a3b8;
+  --md-default-fg-color--lightest: rgba(241, 245, 249, 0.09);
+  --md-primary-fg-color: #0f172a;
+  --md-primary-bg-color: #f8fafc;
+  --md-typeset-color: #f1f5f9;
+  --md-typeset-a-color: #60a5fa;
+  --md-accent-fg-color: #ffd400;
+  --md-code-bg-color: #121521;
+  --md-code-fg-color: #e2e8f0;
+  --ls-gold: #ffd400;
+  --ls-border: rgba(148, 163, 184, 0.22);
+  --ls-surface-card: #171b2a;
+  --ls-inline-code-bg: rgba(23, 27, 42, 0.94);
+  --ls-inline-code-fg: #e2e8f0;
+  --ls-link-code-bg: rgba(59, 130, 246, 0.15);
+  --ls-link-code-border: rgba(96, 165, 250, 0.36);
+  --ls-link-code-fg: #93c5fd;
+}
+
+.md-header,
+.md-tabs {
+  background-color: var(--md-default-bg-color);
+  border-bottom: 1px solid var(--md-default-fg-color--lightest);
+}
+
+.md-tabs__item--active {
+  font-weight: 600;
+  border-bottom: 2px solid var(--ls-gold);
+}
+
+.md-tabs__link,
+.md-typeset .tabbed-labels > label {
+  white-space: nowrap;
+}
+
+.md-grid {
+  max-width: 84rem;
+}
+
+.md-content__inner {
+  max-width: 48rem;
+  margin-inline: auto;
+}
+
+.md-sidebar--primary:has(
+    .md-nav--primary > .md-nav__list > .md-nav__item--active > .md-nav > .md-nav__list > .md-nav__item:only-child
+  ) {
+  display: none;
+}
+
+.md-typeset {
+  font-size: 0.84rem;
+  line-height: 1.65;
+}
+
+.md-typeset :not(pre) > code {
+  background-color: var(--ls-inline-code-bg);
+  color: var(--ls-inline-code-fg);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 0.08em 0.32em;
+  font-size: 0.86em;
+}
+
+.md-typeset a > code,
+.md-typeset :not(pre) > code:has(> a:only-child) {
+  background-color: var(--ls-link-code-bg);
+  color: var(--ls-link-code-fg);
+  border-color: var(--ls-link-code-border);
+}
+
+.md-typeset pre > code {
+  border: 1px solid var(--ls-border);
+  border-radius: 8px;
+}
+
+.ls-hero {
+  text-align: center;
+  padding: 1.25rem 0 1.75rem;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid var(--md-default-fg-color--lightest);
+}
+
+.ls-hero h1 {
+  margin: 0 0 0.6rem;
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.ls-hero p {
+  max-width: 40rem;
+  margin: 0 auto 1.25rem;
+  font-size: 0.95rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.ls-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.65rem;
+}
+
+.md-typeset a.ls-cta {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5rem 1.05rem;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid var(--ls-border);
+  background: var(--ls-surface-card);
+  color: var(--md-default-fg-color);
+}
+
+.md-typeset a.ls-cta--primary {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.ls-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.9rem;
+  margin: 1rem 0 1.5rem;
+}
+
+.ls-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 1rem 1.1rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--ls-border);
+  background: var(--ls-surface-card);
+}
+
+.ls-card:hover {
+  border-color: var(--ls-gold);
+}
+
+.ls-card h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.95rem;
+}
+
+.ls-card p {
+  margin: 0 0 0.65rem;
+  font-size: 0.8rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .doc-contents {
+  padding-left: 0.9rem;
+  border-left: 2px solid var(--ls-border);
+  margin-bottom: 1.4rem;
+}

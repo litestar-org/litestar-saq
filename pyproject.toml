@@ -40,10 +40,10 @@ psycopg = ["psycopg[pool,binary]>=3.2.0"]
 redis = ["redis>=4.2,<8.0"]
 
 [project.urls]
-Changelog = "https://github.com/litestar-org/litestar-saq/releases"
+Changelog = "https://litestar-org.github.io/litestar-saq/changelog/"
 Discord = "https://discord.gg/litestar"
-Documentation = "https://github.com/litestar-org/litestar-saq#readme"
-Homepage = "https://github.com/litestar-org/litestar-saq"
+Documentation = "https://litestar-org.github.io/litestar-saq/"
+Homepage = "https://litestar-org.github.io/litestar-saq/"
 Issues = "https://github.com/litestar-org/litestar-saq/issues"
 Source = "https://github.com/litestar-org/litestar-saq"
 
@@ -62,10 +62,13 @@ exclude = [
   "/AGENTS.md",
   "/CLAUDE.md",
   "/GEMINI.md",
+  "/docs",
+  "/site",
   "/src/tests",
   "/tools",
   "/uv.lock",
   "/uv.toml",
+  "/zensical.toml",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -123,8 +126,14 @@ version = "{current_version}"
 build = ["bump-my-version"]
 dev = [
   { include-group = "build" },
+  { include-group = "docs" },
   { include-group = "lint" },
   { include-group = "test" },
+]
+docs = [
+  "mkdocstrings-python>=2.0.1",
+  "pymdown-extensions>=10.16",
+  "zensical>=0.0.71",
 ]
 lint = [
   "codespell",
@@ -217,9 +226,9 @@ saq = false
 # Ruff #
 ########
 [tool.ruff]
-extend-exclude = [".agents", ".venv", "build", "dist"]
+extend-exclude = [".agents", ".venv", "build", "dist", "site"]
 line-length = 120
-src = ["src/litestar_saq", "src/tests", "examples", "tools"]
+src = ["src/litestar_saq", "src/tests", "examples", "docs/examples", "tools"]
 target-version = "py311"
 
 [tool.ruff.format]
@@ -289,6 +298,7 @@ classmethod-decorators = ["classmethod"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
+"docs/examples/**/*.py" = ["D", "INP001", "S"]
 "examples/**/*.py" = ["D", "INP001", "S"]
 "src/tests/**/*.py" = [
   "A",
