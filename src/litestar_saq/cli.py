@@ -190,23 +190,27 @@ def run_saq_worker(worker: "Worker", logging_config: Any | None) -> None:
     """Configure logging and execute a separate-process SAQ worker loop."""
     from litestar.logging.config import StructLoggingConfig
 
-    loop = _get_event_loop()
-
     if logging_config is not None:
         logging_config.configure()
 
-    if worker.separate_process:
-        worker.configure_structlog_context()
-        if isinstance(logging_config, StructLoggingConfig) and logging_config.standard_lib_logging_config is not None:
-            logging_config.standard_lib_logging_config.configure()
-        if isinstance(logging_config, _SpawnLoggingConfig):
-            logging_config.configure_standard_lib_logging()
+    if not worker.separate_process:
+        return
 
+    worker.configure_structlog_context()
+    if isinstance(logging_config, StructLoggingConfig) and logging_config.standard_lib_logging_config is not None:
+        logging_config.standard_lib_logging_config.configure()
+    if isinstance(logging_config, _SpawnLoggingConfig):
+        logging_config.configure_standard_lib_logging()
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     try:
-        if worker.separate_process:
-            loop.run_until_complete(_run_worker_with_shutdown(worker))
+        loop.run_until_complete(_run_worker_with_shutdown(worker))
     except KeyboardInterrupt:
-        loop.run_until_complete(loop.create_task(worker.stop()))
+        loop.run_until_complete(worker.stop())
+    finally:
+        loop.close()
+        asyncio.set_event_loop(None)
 
 
 def requires_multiprocessing_safe_args() -> bool:
@@ -429,15 +433,6 @@ def _spawn_child_workers(
         proc.start()
         spawned.append(proc)
     return spawned
-
-
-def _get_event_loop() -> asyncio.AbstractEventLoop:
-    try:
-        return asyncio.get_event_loop()
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        return loop
 
 
 def _register_shutdown_handlers(loop: asyncio.AbstractEventLoop, shutdown_event: asyncio.Event) -> Callable[[], None]:

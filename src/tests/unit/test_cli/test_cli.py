@@ -154,7 +154,7 @@ def test_terminate_worker_processes_multiple_processes() -> None:
     proc2.terminate.assert_called_once()
 
 
-def test_signal_handlers_and_heartbeat_lifecycle_in_run_saq_worker() -> None:
+def test_signal_handlers_and_heartbeat_lifecycle_in_run_saq_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     mock_worker = Mock()
     mock_worker.separate_process = True
     mock_worker.queue = MagicMock()
@@ -165,30 +165,27 @@ def test_signal_handlers_and_heartbeat_lifecycle_in_run_saq_worker() -> None:
     mock_worker.start_heartbeat_manager = Mock()
     mock_worker.astop_heartbeat_manager = AsyncMock()
 
-    try:
-        original_loop = asyncio.get_event_loop()
-    except RuntimeError:
-        original_loop = None
-
     loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
     registered_signals: list[int] = []
     original_add_handler = loop.add_signal_handler
 
     def tracking_add_handler(sig: int, _callback: Any, *_args: Any) -> None:
         registered_signals.append(sig)
 
+    loop.add_signal_handler = tracking_add_handler  # type: ignore[method-assign]
+    monkeypatch.setattr("litestar_saq.cli.asyncio.new_event_loop", lambda: loop)
+
     try:
-        loop.add_signal_handler = tracking_add_handler  # type: ignore[method-assign]
         run_saq_worker(mock_worker, None)
         assert signal.SIGTERM in registered_signals
         assert signal.SIGINT in registered_signals
         mock_worker.start_heartbeat_manager.assert_called_once_with(loop=loop)
         mock_worker.astop_heartbeat_manager.assert_awaited_once()
+        assert loop.is_closed()
     finally:
         loop.add_signal_handler = original_add_handler  # type: ignore[method-assign]
-        loop.close()
-        asyncio.set_event_loop(original_loop)
+        if not loop.is_closed():
+            loop.close()
 
 
 @pytest.mark.parametrize(

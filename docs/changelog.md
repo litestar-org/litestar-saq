@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.1
+
+### Changed
+- Migrated `SAQPlugin` from deprecated `InitPluginProtocol` to `InitPlugin` ([#129](https://github.com/litestar-org/litestar-saq/pull/129)).
+- Bumped `astral-sh/setup-uv` from `10.4.1` to `10.4.2` in CI workflows ([#127](https://github.com/litestar-org/litestar-saq/pull/127)).
+
+### Fixed
+- Scoped `task_queues` to `SAQController` via a `Router` inside `SAQPlugin.on_app_init()` when `web_enabled=True` and `queues_dependency_key` is customized, preventing startup `ImproperlyConfiguredException` under Litestar `>=2.25.0` without colliding with application-level `task_queues` dependencies ([#129](https://github.com/litestar-org/litestar-saq/pull/129)).
+- Replaced deprecated `asyncio.get_event_loop()` calls in `run_saq_worker()` with a dedicated `asyncio.new_event_loop()` closed in `finally:`, removing Python `3.12`–`3.13` `DeprecationWarning` messages and unclosed event loop leaks ([#129](https://github.com/litestar-org/litestar-saq/pull/129)).
+
 ## 0.9.0
 
 ### Added
