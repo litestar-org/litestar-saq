@@ -14,14 +14,14 @@ Code contributions
 Workflow
 ++++++++
 
-1. `Fork <https://github.com/cofin/litestar-saq/fork>`_ the `litestar-saq repository <https://github.com/cofin/litestar-saq>`_
+1. `Fork <https://github.com/litestar-org/litestar-saq/fork>`_ the `litestar-saq repository <https://github.com/litestar-org/litestar-saq>`_
 2. Clone your fork locally with git
 3. `Set up the environment <#setting-up-the-environment>`_
 4. Make your changes
 5. Run ``make lint`` and ``make test`` to verify formatting, typing, slots, workflow security, and tests
 6. Commit your changes using Conventional Commits
 7. Push the changes to your fork
-8. Open a `pull request <https://github.com/cofin/litestar-saq/pulls>`_ with a Conventional Commit title
+8. Open a `pull request <https://github.com/litestar-org/litestar-saq/pulls>`_ with a Conventional Commit title
 
 Guidelines for writing code
 ---------------------------
@@ -38,5 +38,5 @@ Creating a new release
 
 1. Bump the version and build distributions with ``make release bump=patch|minor|major``
 2. Open and merge the release pull request into ``main``
-3. `Draft and publish a GitHub release <https://github.com/cofin/litestar-saq/releases/new>`_ tagged ``vMAJOR.MINOR.PATCH`` matching ``pyproject.toml``
+3. `Draft and publish a GitHub release <https://github.com/litestar-org/litestar-saq/releases/new>`_ tagged ``vMAJOR.MINOR.PATCH`` matching ``pyproject.toml``
 4. Approve the ``release`` environment deployment in GitHub Actions to publish to PyPI

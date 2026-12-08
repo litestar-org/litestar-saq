@@ -40,12 +40,12 @@ psycopg = ["psycopg[pool,binary]>=3.2.0"]
 redis = ["redis>=4.2,<8.0"]
 
 [project.urls]
-Changelog = "https://github.com/cofin/litestar-saq/releases"
+Changelog = "https://github.com/litestar-org/litestar-saq/releases"
 Discord = "https://discord.gg/litestar"
-Documentation = "https://github.com/cofin/litestar-saq#readme"
-Homepage = "https://github.com/cofin/litestar-saq"
-Issues = "https://github.com/cofin/litestar-saq/issues"
-Source = "https://github.com/cofin/litestar-saq"
+Documentation = "https://github.com/litestar-org/litestar-saq#readme"
+Homepage = "https://github.com/litestar-org/litestar-saq"
+Issues = "https://github.com/litestar-org/litestar-saq/issues"
+Source = "https://github.com/litestar-org/litestar-saq"
 
 ######################
 # Build & Versioning #
