@@ -167,6 +167,9 @@ filterwarnings = [
   "ignore::DeprecationWarning:xdist.*",
   "ignore::PendingDeprecationWarning:rich_click.*",
 ]
+markers = [
+  "integration: tests requiring ephemeral container services via pytest-databases",
+]
 minversion = "8.0"
 pythonpath = [".", "src"]
 testpaths = ["src/tests"]

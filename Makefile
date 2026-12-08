@@ -146,10 +146,22 @@ clean:                                              ## Cleanup temporary build a
 # =============================================================================
 
 .PHONY: test
-test:                                               ## Run the test suite
+test:                                               ## Run unit and integration test suites
 	@echo "${INFO} Running test cases..."
 	@uv run pytest -n 2 --quiet
 	@echo "${OK} Tests passed"
+
+.PHONY: test-unit
+test-unit:                                          ## Run unit tests only (no Docker required)
+	@echo "${INFO} Running unit tests..."
+	@uv run pytest src/tests/unit -n 2 --quiet
+	@echo "${OK} Unit tests passed"
+
+.PHONY: test-integration
+test-integration:                                   ## Run integration tests backed by pytest-databases
+	@echo "${INFO} Running integration tests..."
+	@uv run pytest src/tests/integration --dist "loadgroup" -n 2 --quiet
+	@echo "${OK} Integration tests passed"
 
 .PHONY: coverage
 coverage:                                           ## Run tests with HTML and XML coverage reports

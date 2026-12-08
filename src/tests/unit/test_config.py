@@ -127,8 +127,8 @@ def test_task_alias_tuples_preserved_and_resolved() -> None:
         dsn="redis://localhost:6379/0",
         tasks=[
             ("direct_alias", sample_task),
-            ("string_alias", "tests.test_config.sample_task"),
-            "tests.test_config.sample_task",
+            ("string_alias", "tests.unit.test_config.sample_task"),
+            "tests.unit.test_config.sample_task",
         ],
     )
 
