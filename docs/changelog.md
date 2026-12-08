@@ -1,0 +1,38 @@
+# Changelog
+
+## 0.9.0
+
+### Added
+- `HttpQueueOptions` TypedDict exported from `litestar_saq` for configuring SAQ HTTP queues ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- `QueueConfig.enable_heartbeat_manager` and `QueueConfig.heartbeat_flush_interval` fields ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Non-blocking `HeartbeatManager.astop()` and `Worker.astop_heartbeat_manager()` using `asyncio.to_thread` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Optional owning `loop` parameter on `HeartbeatManager` to keep async broker flushes on the queue's event loop via `asyncio.run_coroutine_threadsafe` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- `plugins=` parameter on `SAQConfig.should_enable_otel()` for automatic `OpenTelemetryPlugin` detection during `on_app_init` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- `offset` and `limit` query pagination (`FromQuery[int]`) on `SAQController.queue_detail` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- `make test-unit` and `make test-integration` targets splitting unit tests (`src/tests/unit/`) from container-backed tests (`src/tests/integration/`) ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+
+### Changed
+- Dropped Python 3.9 and 3.10 support; targets Python `3.11`–`3.15` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Raised minimum versions to `litestar>=2.25.0` and `saq>=0.26.5`; removed `typing_extensions` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Migrated package and tests to `src/litestar_saq/` and `src/tests/` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Migrated `SAQController` to `NamedDependency[TaskQueues]`, `FromPath`, `FromQuery`, and `saq.web.common.job_dict(job)` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Added `@dataclass(slots=True)` on `TaskQueues`, `SAQConfig`, and `QueueConfig` and `__slots__` on runtime classes ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Switched lifecycle timing hooks (`timing_before_process`, `timing_after_process`) to `time.perf_counter()` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Replaced `pre-commit` with `prek`, added `zizmor` workflow checks, and SHA-pinned GitHub Actions ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Updated canonical repository URLs to `https://github.com/litestar-org/litestar-saq` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+
+### Fixed
+- Avoided logging `HeartbeatManager thread crashed` during normal shutdown by waking the manager loop with an `asyncio.Event` ([#111](https://github.com/litestar-org/litestar-saq/pull/111)).
+- Accepted `postgres://` DSNs alongside `postgresql://` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Fixed bare dotted-path string lifecycle hooks (`startup`, `shutdown`, `before_process`, `after_process`) so strings are no longer iterated character-by-character ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Prevented `HttpQueue` double-wrapping inside `QueueConfig.build_queue()` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Preserved `(alias, callable_or_path)` tuples during task resolution and avoided mutating caller `broker_options` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Defaulted PostgreSQL `manage_pool_lifecycle=True` only when `dsn` is provided ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Injected W3C trace context into shallow-copied `meta` before enqueueing in `InstrumentedQueue` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Started and asynchronously stopped `HeartbeatManager` inside separate-process workers and restricted PostgreSQL batch updates with `AND status = 'active'` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Awaited `self.stop()` and cancelled/awaited background tasks in `Worker.on_app_shutdown()` ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+- Restored `SIGTERM`/`SIGINT` handlers in `SAQPlugin.server_lifespan` and raised `ImproperConfigurationError` when `workers run --queues` matches no configured queues ([#124](https://github.com/litestar-org/litestar-saq/pull/124)).
+
+## 0.8.0
+
+- Previous PyPI release supporting `PostgresQueueOptions` (`jobs_table`, `stats_table`, `versions_table`), `monitored_job`, `HeartbeatManager`, lifecycle hooks, and optional OpenTelemetry instrumentation.

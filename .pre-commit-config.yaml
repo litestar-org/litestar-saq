@@ -42,7 +42,7 @@ repos:
     hooks:
       - id: ensure-dunder-all
         args: [--use-tuple]
-        exclude: ^(src/tests|tools|examples)/
+        exclude: ^(src/tests|tools|examples|docs)/
 
   - repo: https://github.com/codespell-project/codespell
     rev: v2.4.3
