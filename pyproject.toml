@@ -36,7 +36,7 @@ version = "0.9.0"
 hiredis = ["hiredis"]
 http = ["aiohttp"]
 otel = ["opentelemetry-api", "opentelemetry-sdk"]
-psycopg = ["psycopg[pool,binary]>=3.2.0"]
+psycopg = ["psycopg[pool,binary]>=3.3.9"]
 redis = ["redis>=4.2,<8.0"]
 
 [project.urls]
@@ -155,7 +155,7 @@ test = [
   "litestar[jinja,redis,standard]",
   "opentelemetry-api",
   "opentelemetry-sdk",
-  "psycopg[pool,binary]>=3.2.0",
+  "psycopg[pool,binary]>=3.3.9",
   "pytest",
   "pytest-cov",
   "pytest-databases>=0.20.0",

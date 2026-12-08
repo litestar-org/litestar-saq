@@ -4,7 +4,7 @@ requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
     "python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.11.5' and python_full_version < '3.15' and sys_platform != 'emscripten') or (python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten')",
+    "(python_full_version >= '3.11.5' and python_full_version < '3.12') or (python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform != 'emscripten')",
     "python_full_version < '3.11.5'",
 ]
 
@@ -1597,7 +1597,7 @@ requires-dist = [
     { name = "litestar", specifier = ">=2.25.0" },
     { name = "opentelemetry-api", marker = "extra == 'otel'" },
     { name = "opentelemetry-sdk", marker = "extra == 'otel'" },
-    { name = "psycopg", extras = ["pool", "binary"], marker = "extra == 'psycopg'", specifier = ">=3.2.0" },
+    { name = "psycopg", extras = ["pool", "binary"], marker = "extra == 'psycopg'", specifier = ">=3.3.9" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=4.2,<8.0" },
     { name = "saq", specifier = ">=0.26.5" },
 ]
@@ -1618,7 +1618,7 @@ dev = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
     { name = "prek", specifier = ">=0.4.11" },
-    { name = "psycopg", extras = ["pool", "binary"], specifier = ">=3.2.0" },
+    { name = "psycopg", extras = ["pool", "binary"], specifier = ">=3.3.9" },
     { name = "pymdown-extensions", specifier = ">=10.16" },
     { name = "pyright" },
     { name = "pytest" },
@@ -1662,7 +1662,7 @@ test = [
     { name = "litestar", extras = ["jinja", "redis", "standard"] },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
-    { name = "psycopg", extras = ["pool", "binary"], specifier = ">=3.2.0" },
+    { name = "psycopg", extras = ["pool", "binary"], specifier = ">=3.3.9" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-databases", specifier = ">=0.20.0" },
@@ -2795,7 +2795,7 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15'",
     "python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.11.5' and python_full_version < '3.15' and sys_platform != 'emscripten') or (python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten')",
+    "(python_full_version >= '3.11.5' and python_full_version < '3.12') or (python_full_version >= '3.12' and python_full_version < '3.15' and sys_platform != 'emscripten')",
 ]
 dependencies = [
     { name = "markdown" },
