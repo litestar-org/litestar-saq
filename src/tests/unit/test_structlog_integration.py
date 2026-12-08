@@ -184,14 +184,18 @@ def test_run_saq_worker_structlog_binding(
     mock_loop = Mock()
     mock_loop.run_until_complete = Mock(side_effect=close_coro)
     mock_loop.create_task = Mock(side_effect=lambda coro: coro)
+    mock_loop.close = Mock()
 
     with (
         patch.dict("sys.modules", {"structlog": mock_structlog}),
-        patch("asyncio.get_event_loop", return_value=mock_loop),
+        patch("litestar_saq.cli.asyncio.new_event_loop", return_value=mock_loop) as new_loop_mock,
+        patch("litestar_saq.cli.asyncio.set_event_loop"),
     ):
         run_saq_worker(worker, logging_config=None)
 
     assert mock_structlog.contextvars.bind_contextvars.call_count == expected_calls
+    assert new_loop_mock.call_count == expected_calls
+    assert mock_loop.close.call_count == expected_calls
 
 
 async def test_real_structlog_integration(create_worker: Any) -> None:

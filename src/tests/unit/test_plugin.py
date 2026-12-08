@@ -6,11 +6,16 @@ from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
-from litestar import Litestar
+from litestar import Litestar, get
 from litestar.cli._utils import LitestarGroup
-from litestar.plugins import InitPluginProtocol
+from litestar.connection import ASGIConnection
+from litestar.di import NamedDependency, Provide
+from litestar.exceptions import NotAuthorizedException
+from litestar.handlers import BaseRouteHandler
+from litestar.plugins import CLIPlugin, InitPlugin
+from litestar.testing import TestClient
 
-from litestar_saq import QueueConfig, SAQConfig, SAQPlugin
+from litestar_saq import QueueConfig, SAQConfig, SAQPlugin, TaskQueues
 
 
 async def _dummy_task(_ctx: dict[str, Any]) -> None:
@@ -54,7 +59,7 @@ def test_get_workers_forwards_heartbeat_settings() -> None:
 
 
 def test_on_app_init_auto_detects_opentelemetry_plugin() -> None:
-    class FakeOpenTelemetryPlugin(InitPluginProtocol):
+    class FakeOpenTelemetryPlugin(InitPlugin):
         pass
 
     fake_module = types.ModuleType("litestar.plugins.opentelemetry")
@@ -127,3 +132,66 @@ def test_server_lifespan_restores_signal_handlers(monkeypatch: pytest.MonkeyPatc
 
     assert signal.getsignal(signal.SIGTERM) is orig_sigterm
     assert signal.getsignal(signal.SIGINT) is orig_sigint
+
+
+def test_plugin_inherits_init_plugin_and_preserves_slots() -> None:
+    plugin = SAQPlugin(SAQConfig())
+
+    assert isinstance(plugin, InitPlugin)
+    assert isinstance(plugin, CLIPlugin)
+    assert not hasattr(plugin, "__dict__")
+
+
+def test_web_ui_works_with_custom_queues_dependency_key() -> None:
+    class DummyQueue:
+        name = "default"
+
+        async def connect(self) -> None:
+            return None
+
+        async def disconnect(self) -> None:
+            return None
+
+        async def info(self, jobs: bool = False, offset: int = 0, limit: int = 10) -> dict[str, Any]:
+            return {"name": self.name, "jobs": [] if jobs else None}
+
+    def require_token(connection: ASGIConnection[Any, Any, Any, Any], _: BaseRouteHandler) -> None:
+        if connection.headers.get("x-token") != "allow":
+            msg = "Unauthorized"
+            raise NotAuthorizedException(msg)
+
+    @get("/custom-route")
+    async def custom_route(queues: NamedDependency[TaskQueues], task_queues: NamedDependency[str]) -> dict[str, str]:
+        return {"queue": queues.get("default").name, "app_dependency": task_queues}
+
+    plugin = SAQPlugin(
+        SAQConfig(
+            queues_dependency_key="queues",
+            web_enabled=True,
+            web_path="/admin/queues",
+            web_guards=[require_token],
+            queue_configs=[QueueConfig(dsn="redis://localhost:6379/0", name="default")],
+            queue_instances={"default": DummyQueue()},  # type: ignore[dict-item]
+        )
+    )
+    app = Litestar(
+        route_handlers=[custom_route],
+        dependencies={"task_queues": Provide(lambda: "user-owned", sync_to_thread=False)},
+        plugins=[plugin],
+    )
+
+    assert app.route_reverse("worker:queue-list") == "/admin/queues/api/queues"
+
+    with TestClient(app) as client:
+        custom_resp = client.get("/custom-route")
+        assert custom_resp.status_code == 200
+        assert custom_resp.json() == {"queue": "default", "app_dependency": "user-owned"}
+
+        assert client.get("/admin/queues/health").status_code == 401
+
+        headers = {"x-token": "allow"}
+        assert client.get("/admin/queues", headers=headers).status_code == 200
+        assert client.get("/admin/queues/health", headers=headers).text == "OK"
+        api_resp = client.get("/admin/queues/api/queues", headers=headers)
+        assert api_resp.status_code == 200
+        assert api_resp.json() == {"queues": [{"name": "default", "jobs": None}]}

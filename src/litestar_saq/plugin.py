@@ -6,8 +6,9 @@ from contextlib import contextmanager
 from multiprocessing import Process
 from typing import TYPE_CHECKING, Any, cast
 
+from litestar import Router
 from litestar.di import Provide
-from litestar.plugins import CLIPlugin, InitPluginProtocol
+from litestar.plugins import CLIPlugin, InitPlugin
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
 from litestar_saq.base import Worker
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
 __all__ = ("SAQPlugin",)
 
 
-class SAQPlugin(InitPluginProtocol, CLIPlugin):
+class SAQPlugin(InitPlugin, CLIPlugin):
     """Litestar plugin managing SAQ task queues, worker processes, and web UI."""
 
     __slots__ = ("_config", "_enable_otel", "_otel_tracer", "_processes", "_shutdown_timeout", "_worker_instances")
@@ -64,9 +65,8 @@ class SAQPlugin(InitPluginProtocol, CLIPlugin):
         """
         from litestar_saq.controllers import build_controller  # pyright: ignore[reportUnknownVariableType]
 
-        app_config.dependencies.update({
-            self._config.queues_dependency_key: Provide(dependency=self._config.provide_queues)
-        })
+        queues_provider = Provide(dependency=self._config.provide_queues)
+        app_config.dependencies.update({self._config.queues_dependency_key: queues_provider})
         if self._config.web_enabled:
             app_config.route_handlers.append(
                 create_static_files_router(
@@ -78,9 +78,17 @@ class SAQPlugin(InitPluginProtocol, CLIPlugin):
                     include_in_schema=False,
                 )
             )
-            app_config.route_handlers.append(
-                build_controller(self._config.web_path, self._config.web_guards, self._config.web_include_in_schema)  # pyright: ignore[reportUnknownMemberType]
+            controller = build_controller(
+                self._config.web_path,
+                self._config.web_guards,  # pyright: ignore[reportUnknownMemberType]
+                self._config.web_include_in_schema,
             )
+            if self._config.queues_dependency_key != "task_queues":
+                app_config.route_handlers.append(
+                    Router(path="/", route_handlers=[controller], dependencies={"task_queues": queues_provider})
+                )
+            else:
+                app_config.route_handlers.append(controller)
         app_config.signature_namespace.update(self._config.signature_namespace)
 
         if self._enable_otel is None:
