@@ -1,31 +1,66 @@
-name: PublishLatest Release
+name: Publish Release
 
 on:
   release:
     types: [published]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   publish-python-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
+      contents: read
       id-token: write
     environment: release
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: false
 
       - name: Set up Python
-        run: uv python install 3.12
+        run: uv python install 3.14
 
-      - name: Install dependencies
-        run: uv sync --all-extras
+      - name: Verify release tag matches package version
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          pkg_version="$(uv version --short)"
+          expected_tag="v${pkg_version}"
+          if [ "$RELEASE_TAG" != "$expected_tag" ]; then
+            echo "Release tag ${RELEASE_TAG} does not match pyproject.toml version ${pkg_version}" >&2
+            exit 1
+          fi
 
       - name: Build package
         run: uv build
 
+      - name: Smoke-test installed wheel
+        run: |
+          uv venv --python 3.14 /tmp/litestar-saq-release-smoke
+          wheels=(dist/*.whl)
+          uv pip install --python /tmp/litestar-saq-release-smoke/bin/python "${wheels[0]}"
+          cd /tmp
+          /tmp/litestar-saq-release-smoke/bin/python -I - <<'PY'
+          from importlib.resources import files
+
+          import litestar_saq
+          from litestar_saq import SAQConfig, SAQPlugin
+
+          assert SAQConfig is not None
+          assert SAQPlugin is not None
+          assert files("litestar_saq").joinpath("py.typed").is_file()
+          PY
+
       - name: Publish package distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

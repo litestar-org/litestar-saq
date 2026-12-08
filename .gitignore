@@ -172,7 +172,13 @@ GEMINI.md
 # Flow specification files (local-only)
 .agent/
 .agents/
+.agents/scratch/
 .geminiignore
+
+# Local package manager registry overrides
+.envrc
+uv.toml
+.npmrc
 
 # Beads / Dolt files (added by bd init)
 .dolt/

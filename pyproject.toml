@@ -1,107 +1,109 @@
+####################
+# Project Metadata #
+####################
 [project]
-authors = [{ name = "Cody Fincher", email = "cody.fincher@gmail.com" }]
+authors = [{ name = "Cody Fincher", email = "cody@litestar.dev" }]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 4 - Beta",
   "Environment :: Web Environment",
+  "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
   "Natural Language :: English",
   "Operating System :: OS Independent",
-  "Programming Language :: Python :: 3.9",
-  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
-  "Programming Language :: Python",
-  "Topic :: Software Development",
+  "Topic :: Internet :: WWW/HTTP",
+  "Topic :: Software Development :: Libraries :: Python Modules",
   "Typing :: Typed",
 ]
 dependencies = [
- "litestar>=2.0.1",
- "saq>=0.26.0",
+  "litestar>=2.25.0",
+  "saq>=0.26.5",
 ]
-description = "Litestar integration for SAQ"
-keywords = ["litestar", "saq"]
+description = "Litestar integration for SAQ background task queues"
+keywords = ["background-jobs", "litestar", "queue", "saq", "task-queue", "workers"]
 license = { text = "MIT" }
 name = "litestar-saq"
 readme = "README.md"
-requires-python = ">=3.9"
-version = "0.8.0"
+requires-python = ">=3.11"
+version = "0.9.0"
 
 [project.optional-dependencies]
 hiredis = ["hiredis"]
+http = ["aiohttp"]
 otel = ["opentelemetry-api", "opentelemetry-sdk"]
-psycopg = ["psycopg[pool,binary]"]
+psycopg = ["psycopg[pool,binary]>=3.2.0"]
+redis = ["redis>=4.2,<8.0"]
 
 [project.urls]
-Changelog = "https://cofin.github.io/litesatr-saq/latest/changelog"
-Discord = "https://discord.gg/X3FJqy8d2j"
-Documentation = "https://cofin.github.io/litesatr-saq/latest/"
-Homepage = "https://cofin.github.io/litesatr-saq/latest/"
-Issue = "https://github.com/cofin/litestar-saq/issues/"
-Source = "https://github.com/cofin/litestar-saq"
+Changelog = "https://github.com/litestar-org/litestar-saq/releases"
+Discord = "https://discord.gg/litestar"
+Documentation = "https://github.com/litestar-org/litestar-saq#readme"
+Homepage = "https://github.com/litestar-org/litestar-saq"
+Issues = "https://github.com/litestar-org/litestar-saq/issues"
+Source = "https://github.com/litestar-org/litestar-saq"
 
+######################
+# Build & Versioning #
+######################
 [build-system]
 build-backend = "hatchling.build"
 requires = ["hatchling"]
 
-[dependency-groups]
-dev = [{include-group = "build"}, {include-group = "linting"}, {include-group = "test"}]
-build = ["bump-my-version"]
-linting = [
-  "pre-commit",
-  "mypy",
-  "ruff",
-  "types-click",
-  "types-redis",
-  "types-croniter",
-  "pyright",
-  "slotscheck",
-]
-test = [
-  "pytest",
-  "pytest-mock",
-  "httpx",
-  "pytest-cov",
-  "coverage",
-  "pytest-databases",
-  "pytest-sugar",
-  "pytest-asyncio",
-  "pytest-xdist",
-  "anyio",
-  "litestar[jinja,redis,standard]",
-  "opentelemetry-api",
-  "opentelemetry-sdk",
-  "psycopg[pool,binary]",
-  "sniffio",
-  "structlog"
+[tool.hatch.build.targets.sdist]
+dev-mode-dirs = ["."]
+exclude = [
+  "/.agents",
+  "/.github",
+  "/AGENTS.md",
+  "/CLAUDE.md",
+  "/GEMINI.md",
+  "/src/tests",
+  "/tools",
+  "/uv.lock",
+  "/uv.toml",
 ]
 
+[tool.hatch.build.targets.wheel]
+packages = ["src/litestar_saq"]
 
 [tool.bumpversion]
 allow_dirty = true
 commit = false
 commit_args = "--no-verify"
-current_version = "0.8.0"
+current_version = "0.9.0"
 ignore_missing_files = false
 ignore_missing_version = false
-message = "chore(release): bump to `v{new_version}`"
-parse = "(?P<major>\\d+)\\.(?P<minor>\\d+)\\.(?P<patch>\\d+)"
+message = "chore(release): bump to v{new_version}"
+parse = """(?x)
+    (?P<major>\\d+)\\.(?P<minor>\\d+)\\.(?P<patch>\\d+)
+    (-(?P<pre>alpha|beta|rc)\\.(?P<pre_n>\\d+))?
+"""
 regex = false
 replace = "{new_version}"
 search = "{current_version}"
-serialize = ["{major}.{minor}.{patch}"]
+serialize = ["{major}.{minor}.{patch}", "{major}.{minor}.{patch}-{pre}.{pre_n}"]
 sign_tags = false
 tag = false
-tag_message = "chore(release): `v{new_version}`"
+tag_message = "chore(release): v{new_version}"
 tag_name = "v{new_version}"
+
+[tool.bumpversion.parts.pre]
+first_value = "stable"
+optional_value = "stable"
+values = ["alpha", "beta", "rc", "stable"]
+
+[tool.bumpversion.parts.pre_n]
+first_value = "1"
 
 [[tool.bumpversion.files]]
 filename = "pyproject.toml"
 replace = 'version = "{new_version}"'
 search = 'version = "{current_version}"'
-
 
 [[tool.bumpversion.files]]
 filename = "uv.lock"
@@ -114,131 +116,183 @@ name = "litestar-saq"
 version = "{current_version}"
 """
 
+#####################
+# Dependency Groups #
+#####################
+[dependency-groups]
+build = ["bump-my-version"]
+dev = [
+  { include-group = "build" },
+  { include-group = "lint" },
+  { include-group = "test" },
+]
+lint = [
+  "codespell",
+  "mypy",
+  "prek>=0.4.11",
+  "pyright",
+  "ruff",
+  "slotscheck",
+  "types-click",
+  "types-croniter",
+  "types-redis",
+  "zizmor>=1.28.0",
+]
+test = [
+  "aiohttp",
+  "anyio",
+  "coverage[toml]",
+  "httpx",
+  "litestar[jinja,redis,standard]",
+  "opentelemetry-api",
+  "opentelemetry-sdk",
+  "psycopg[pool,binary]>=3.2.0",
+  "pytest",
+  "pytest-cov",
+  "pytest-databases>=0.20.0",
+  "pytest-mock",
+  "pytest-sugar",
+  "pytest-xdist",
+  "sniffio",
+  "structlog",
+]
+
+###########
+# Testing #
+###########
 [tool.pytest.ini_options]
-addopts = ["-q", "-ra"]
+addopts = ["-ra", "-q", "--strict-markers", "--strict-config", "--dist", "loadgroup"]
 filterwarnings = [
-  "ignore::DeprecationWarning:pkg_resources",
+  "ignore::DeprecationWarning:pkg_resources.*",
   "ignore::DeprecationWarning:xdist.*",
   "ignore::PendingDeprecationWarning:rich_click.*",
 ]
-minversion = "6.0"
-testpaths = ["tests"]
-tmp_path_retention_policy = "failed"
+markers = [
+  "integration: tests requiring ephemeral container services via pytest-databases",
+]
+minversion = "8.0"
+pythonpath = [".", "src"]
+testpaths = ["src/tests"]
 tmp_path_retention_count = 3
-asyncio_default_fixture_loop_scope = "function"
-asyncio_mode = "auto"
+tmp_path_retention_policy = "failed"
+
+[tool.coverage.run]
+branch = true
+concurrency = ["multiprocessing"]
+omit = ["src/tests/*"]
+parallel = true
+source = ["src/litestar_saq"]
 
 [tool.coverage.report]
 exclude_lines = [
-  'if TYPE_CHECKING:',
-  'pragma: no cover',
+  "if TYPE_CHECKING:",
+  "pragma: no cover",
   "if __name__ == .__main__.:",
-  'def __repr__',
-  'if self\.debug:',
-  'if settings\.DEBUG',
-  'raise AssertionError',
-  'raise NotImplementedError',
-  'if 0:',
+  "def __repr__",
+  "if self\\.debug:",
+  "if settings\\.DEBUG",
+  "raise AssertionError",
+  "raise NotImplementedError",
+  "if 0:",
   'class .*\bProtocol\):',
   '@(abc\.)?abstractmethod',
 ]
 omit = ["*/tests/*"]
 show_missing = true
 
+######
+# UV #
+######
+[tool.uv]
+exclude-newer = "7 days"
 
-[tool.coverage.run]
-branch = true
-concurrency = ["multiprocessing" ]
-omit = ["tests/*"]
-parallel = true
+[tool.uv.exclude-newer-package]
+litestar = false
+litestar-saq = false
+pytest-databases = false
+ruff = false
+saq = false
 
-[tool.slotscheck]
-strict-imports = false
-
+########
+# Ruff #
+########
 [tool.ruff]
-exclude = [
-  ".bzr",
-  ".direnv",
-  ".eggs",
-  ".git",
-  ".hg",
-  ".mypy_cache",
-  ".nox",
-  ".pants.d",
-  ".ruff_cache",
-  ".svn",
-  ".tox",
-  ".venv",
-  "__pypackages__",
-  "_build",
-  "buck-out",
-  "build",
-  "dist",
-  "node_modules",
-  "venv",
-  '__pycache__',
-]
-fix = true
+extend-exclude = [".agents", ".venv", "build", "dist"]
 line-length = 120
-lint.fixable = ["ALL"]
-lint.ignore = [
-  "A003",    # flake8-builtins - class attribute {name} is shadowing a python builtin
-  "B010",    # flake8-bugbear - do not call setattr with a constant attribute value
-  "D100",    # pydocstyle - missing docstring in public module
-  "D101",    # pydocstyle - missing docstring in public class
-  "D102",    # pydocstyle - missing docstring in public method
-  "D103",    # pydocstyle - missing docstring in public function
-  "D104",    # pydocstyle - missing docstring in public package
-  "D105",    # pydocstyle - missing docstring in magic method
-  "D106",    # pydocstyle - missing docstring in public nested class
-  "D107",    # pydocstyle - missing docstring in __init__
-  "D202",    # pydocstyle - no blank lines allowed after function docstring
-  "D205",    # pydocstyle - 1 blank line required between summary line and description
-  "D415",    # pydocstyle - first line should end with a period, question mark, or exclamation point
-  "E501",    # pycodestyle line too long, handled by black
-  "PLW2901", # pylint - for loop variable overwritten by assignment target
-  "RUF012",  # Ruff-specific rule - annotated with classvar
+src = ["src/litestar_saq", "src/tests", "examples", "tools"]
+target-version = "py311"
+
+[tool.ruff.format]
+docstring-code-format = true
+exclude = ["*.md"]
+preview = true
+skip-magic-trailing-comma = true
+
+[tool.ruff.lint]
+dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
+fixable = ["ALL"]
+ignore = [
+  "A003",
   "ANN401",
-  "FBT",
-  "PLR0913", # too many arguments
-  "PT",
-  "TD",
-  "ARG002",  # ignore for now; investigate
-  "PERF203", # ignore for now; investigate
-  "ISC001",
+  "ARG002",
+  "B010",
   "COM812",
-  "FA100",    # use __future__ import annotations
-  "CPY001",   # copyright at the top of the file
-  "PLC0415",  # import at the top of the file
-  "PGH003",   # Use specific rule codes when ignoring type issues
-  "PLC2701",  # ignore for now; investigate
-  "PLR6301",  # function could be static or class method
+  "CPY001",
+  "D100",
+  "D101",
+  "D102",
+  "D103",
+  "D104",
+  "D105",
+  "D106",
+  "D107",
+  "D202",
+  "D205",
+  "D415",
+  "DOC201",
+  "DOC402",
+  "DOC501",
+  "E501",
+  "FA100",
+  "FBT",
+  "ISC001",
+  "PERF203",
+  "PGH003",
+  "PLC0415",
+  "PLC2701",
+  "PLR0913",
+  "PLR0917",
+  "PLR6301",
+  "PLW0717",
+  "PLW2901",
+  "RUF012",
   "RUF029",
-  "PLW0717",  # Try clause contains too many statements (16 > 5)
+  "TD",
 ]
-lint.select = ["ALL"]
-# Allow unused variables when underscore-prefixed.
-lint.dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
-src = ["litestar_saq", "tests"]
-target-version = "py39"
-unsafe-fixes = true
+select = ["ALL"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[tool.ruff.lint.isort]
+known-first-party = ["examples", "litestar_saq", "tests"]
+split-on-trailing-comma = false
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
 
 [tool.ruff.lint.mccabe]
 max-complexity = 12
 
 [tool.ruff.lint.pep8-naming]
-classmethod-decorators = [
-  "sqlalchemy.ext.declarative.declared_attr",
-  "sqlalchemy.orm.declared_attr.directive",
-  "sqlalchemy.orm.declared_attr",
-]
+classmethod-decorators = ["classmethod"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.*" = [
+"__init__.py" = ["F401"]
+"examples/**/*.py" = ["D", "INP001", "S"]
+"src/tests/**/*.py" = [
   "A",
+  "ANN",
   "ARG",
   "B",
   "BLE",
@@ -246,34 +300,37 @@ classmethod-decorators = [
   "D",
   "DTZ",
   "EM",
-  "FBT",
+  "ERA001",
   "G",
   "N",
   "PGH",
   "PIE",
   "PLR",
   "PLW",
+  "PT",
   "PTH",
   "RSE",
   "S",
-  "S101",
   "SIM",
+  "SLF001",
   "TC",
   "TRY",
-  "UP006",
-  "SLF001",
-  "ERA001",
-
 ]
-"tools/*.py" = [ "PLR0911"]
+"tools/**/*.py" = ["D", "INP001", "PLR0911"]
 
-[tool.ruff.lint.isort]
-known-first-party = ["litestar_saq", "tests"]
-
+########
+# Mypy #
+########
 [tool.mypy]
+check_untyped_defs = true
 disallow_any_generics = false
+disallow_incomplete_defs = true
 disallow_untyped_decorators = true
+disallow_untyped_defs = true
 implicit_reexport = false
+mypy_path = "src"
+packages = ["litestar_saq"]
+python_version = "3.11"
 show_error_codes = true
 strict = true
 warn_redundant_casts = true
@@ -282,23 +339,25 @@ warn_unreachable = true
 warn_unused_configs = true
 warn_unused_ignores = true
 
-[[tool.mypy.overrides]]
-disable_error_code = "attr-defined"
-disallow_untyped_decorators = false
-module = "tests.*"
-
+###########
+# Pyright #
+###########
 [tool.pyright]
-venvPath = "."
 disableBytesTypePromotions = true
-exclude = [
-  "docs",
-  "tests/helpers.py",
-]
-include = ["litestar_saq"]
-pythonVersion = "3.9"
-strict = ["litestar_saq/**/*"]
+include = ["src/litestar_saq"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
 venv = ".venv"
+venvPath = "."
 
+##############
+# Slotscheck #
+##############
+[tool.slotscheck]
+strict-imports = false
+
+#############
+# Codespell #
+#############
 [tool.codespell]
-ignore-words-list = "selectin"
-skip = 'uv.lock,pyproject.toml'
+skip = "uv.lock"
