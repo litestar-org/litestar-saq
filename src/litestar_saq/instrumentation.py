@@ -23,11 +23,10 @@ __all__ = (
 )
 
 _OTEL_META_KEY = "_otel_context"
-_tracers: dict[tuple[str, str | None], Any] = {}
 
 
 def get_tracer(name: str = "litestar_saq", version: str | None = None) -> Tracer:
-    """Get or create a cached tracer instance keyed by ``(name, version)``.
+    """Return a tracer from ``litestar_saq.typing.trace`` (or no-op stub when OpenTelemetry is absent).
 
     Args:
         name: Instrumenting module name.
@@ -36,12 +35,7 @@ def get_tracer(name: str = "litestar_saq", version: str | None = None) -> Tracer
     Returns:
         OpenTelemetry tracer or no-op stub when OpenTelemetry is unavailable.
     """
-    key = (name, version)
-    tracer = _tracers.get(key)
-    if tracer is None:
-        tracer = trace.get_tracer(name, version)
-        _tracers[key] = tracer
-    return tracer
+    return trace.get_tracer(name, version)
 
 
 def inject_trace_context(job: "Job") -> None:
@@ -175,7 +169,7 @@ class InstrumentedQueue:
         with self._tracer.start_as_current_span(
             name=f"{self._queue.name} publish", kind=SpanKind.PRODUCER, attributes=attributes
         ) as span:
-            enqueue_kwargs = _prepare_trace_kwargs(job_or_func, kwargs)
+            enqueue_kwargs = self._prepare_trace_kwargs(job_or_func, kwargs)
             job: Job | None = await self._queue.enqueue(job_or_func, *args, **enqueue_kwargs)
             if job is not None and job.id:
                 span.set_attribute("messaging.message.id", job.id)
@@ -197,7 +191,7 @@ class InstrumentedQueue:
         with self._tracer.start_as_current_span(
             name=f"{self._queue.name} apply", kind=SpanKind.PRODUCER, attributes=attributes
         ):
-            apply_kwargs = _prepare_trace_kwargs(job_or_func, kwargs)
+            apply_kwargs = self._prepare_trace_kwargs(job_or_func, kwargs)
             return await self._queue.apply(job_or_func, *args, **apply_kwargs)
 
     def __getattr__(self, name: str) -> Any:
@@ -212,22 +206,24 @@ class InstrumentedQueue:
             "saq.job.function": function_name,
         }
 
+    @staticmethod
+    def _prepare_trace_kwargs(job_or_func: "Job | str", kwargs: dict[str, Any]) -> dict[str, Any]:
+        if not OPENTELEMETRY_INSTALLED:
+            return kwargs
+        if isinstance(job_or_func, str):
+            updated = dict(kwargs)
+            existing_meta = updated.get("meta")
+            meta: dict[str, Any] = (
+                dict(cast("dict[str, Any]", existing_meta)) if isinstance(existing_meta, dict) else {}
+            )
+            meta[_OTEL_META_KEY] = _build_carrier()
+            updated["meta"] = meta
+            return updated
+        inject_trace_context(job_or_func)
+        return kwargs
+
 
 def _build_carrier() -> dict[str, str]:
     carrier: dict[str, str] = {}
     propagate.inject(carrier)
     return carrier
-
-
-def _prepare_trace_kwargs(job_or_func: "Job | str", kwargs: dict[str, Any]) -> dict[str, Any]:
-    if not OPENTELEMETRY_INSTALLED:
-        return kwargs
-    if isinstance(job_or_func, str):
-        updated = dict(kwargs)
-        existing_meta = updated.get("meta")
-        meta: dict[str, Any] = dict(cast("dict[str, Any]", existing_meta)) if isinstance(existing_meta, dict) else {}
-        meta[_OTEL_META_KEY] = _build_carrier()
-        updated["meta"] = meta
-        return updated
-    inject_trace_context(job_or_func)
-    return kwargs

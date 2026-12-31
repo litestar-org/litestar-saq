@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `SAQConfig.logging_config` for configuring stdlib `dictConfig` mappings or picklable callables in standalone and spawned SAQ worker processes on Litestar 3.
+- `TypeDependency[TaskQueues]` registration alongside `NamedDependency[TaskQueues]` on Litestar 3, using `app_config.dependency_scopes[0]` when configured.
+- `MissingDependencyError` (`LitestarSaqError`, `ImportError`) naming the required `litestar-saq[...]` extra for missing CLI, Redis, PostgreSQL, HTTP, and v2 logging dependencies.
+- Optional `cli` extra (`click`) in `pyproject.toml` and a `test (litestar@main)` CI check.
+
+### Changed
+- Managed queue connection/disconnection (for `dsn`-created queues) and worker startup/shutdown inside `SAQPlugin._app_lifespan` instead of split `on_startup`/`on_shutdown` hooks.
+- Preserved user dependency and signature namespace overrides in `SAQPlugin.on_app_init()` via `setdefault`.
+- Made `ImproperConfigurationError` subclass `litestar.exceptions.ImproperlyConfiguredException` while keeping `str(exc)` unchanged.
+- Removed `__slots__` from `SAQPlugin` for Litestar 3 `CLIPlugin` compatibility.
+- Removed module-level caching from `build_controller()` (caching on `SAQPlugin` instead) and `get_tracer()` (delegating directly to `litestar_saq.typing.trace.get_tracer`, which still returns a stub when OpenTelemetry is absent).
+
+### Deprecated
+- Raising `ImproperlyConfiguredException` when `SAQConfig(enable_otel=True)` is set without `opentelemetry` installed is deprecated and will change to `MissingDependencyError` in `1.0.0`.
+- `QueueConfig.multiprocessing_mode` and `Worker.multiprocessing_mode` have no runtime effect and are deprecated for removal in `1.0.0`.
+
+### Fixed
+- Supported Litestar 3 in `litestar workers run` and `litestar workers status` by removing direct `litestar.logging` / `app.logging_config` usage on Litestar 3 (keeping Litestar 2 support behind a lazily imported shim) and enabling `DEBUG` on `saq` and `litestar_saq` loggers when `app.debug` is read-only.
+- Prevented double worker termination and re-entrant console output in `SAQPlugin.server_lifespan` signal handlers, and guarded signal registration when called off the main thread.
+- Logged failures in `SAQController.health`, `QueueConfig._is_instance_of` (narrowed to `ImportError` and `AttributeError`), and `terminate_worker_processes`.
+- Rejected bare strings passed to `QueueConfig.tasks` instead of iterating them character by character.
+- Added plain-text CLI fallback when `rich` is unavailable and removed private `litestar.cli._utils._format_is_enabled` usage.
+
 ## 0.9.1
 
 ### Changed

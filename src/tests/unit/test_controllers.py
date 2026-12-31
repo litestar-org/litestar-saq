@@ -1,17 +1,19 @@
 """Tests for the SAQ web UI and JSON monitoring controller."""
 
+import inspect
+import logging
 from typing import Any
 
 import pytest
 from litestar import Litestar
 from litestar.connection import ASGIConnection
-from litestar.di import Provide
 from litestar.exceptions import ImproperlyConfiguredException
 from litestar.handlers import BaseRouteHandler
 from litestar.testing import TestClient
 from saq.job import Job as SaqJob
 from saq.types import QueueInfo
 
+from litestar_saq._compat import build_provider
 from litestar_saq.config import TaskQueues
 from litestar_saq.controllers import build_controller
 
@@ -41,10 +43,16 @@ class FailingQueue:
 
 def _make_app(queues: TaskQueues, controller_guards: list[Any] | None = None) -> Litestar:
     controller = build_controller("/saq", controller_guards=controller_guards)
+    extra_kwargs: dict[str, Any] = {}
+    if "logging_config" in inspect.signature(Litestar.__init__).parameters:
+        extra_kwargs["logging_config"] = None
     return Litestar(
         route_handlers=[controller],
-        dependencies={"task_queues": Provide(lambda: queues, sync_to_thread=False)},
+        dependencies={
+            "task_queues": build_provider(lambda: queues, key="task_queues", scope="app", sync_to_thread=False)
+        },
         signature_namespace={"TaskQueues": TaskQueues, "QueueInfo": QueueInfo},
+        **extra_kwargs,
     )
 
 
@@ -83,6 +91,16 @@ def test_health_endpoint(queues_map: dict[str, Any], expected_status: int, expec
         resp = client.get("/saq/health")
         assert resp.status_code == expected_status
         assert resp.text == expected_text
+
+
+def test_health_endpoint_logs_warning_on_queue_error(caplog: pytest.LogCaptureFixture) -> None:
+    app = _make_app(TaskQueues(queues={"default": FailingQueue("default")}))
+
+    with caplog.at_level(logging.WARNING, logger="litestar_saq.controllers"), TestClient(app) as client:
+        resp = client.get("/saq/health")
+
+    assert resp.status_code == 500
+    assert any("SAQ health check failed" in record.getMessage() for record in caplog.records)
 
 
 def test_api_routes_return_json_not_html() -> None:
@@ -139,6 +157,19 @@ def test_build_controller_with_guards() -> None:
         return None
 
     app = _make_app(TaskQueues(queues={"default": DummyQueue("default")}), controller_guards=[allow_all])
+
+    with TestClient(app) as client:
+        assert client.get("/saq").status_code == 200
+
+
+def test_build_controller_accepts_unhashable_guard() -> None:
+    class UnhashableGuard:
+        __hash__ = None  # type: ignore[assignment]
+
+        def __call__(self, connection: ASGIConnection, route_handler: BaseRouteHandler) -> None:
+            return None
+
+    app = _make_app(TaskQueues(queues={"default": DummyQueue("default")}), controller_guards=[UnhashableGuard()])
 
     with TestClient(app) as client:
         assert client.get("/saq").status_code == 200

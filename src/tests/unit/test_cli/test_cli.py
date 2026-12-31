@@ -1,16 +1,26 @@
 """Tests for ``litestar workers`` CLI commands and shutdown helpers."""
 
 import asyncio
+import logging
 import signal
+import sys
+import types
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from click.testing import CliRunner
-from litestar.cli._utils import LitestarGroup
 
-from litestar_saq.cli import _terminate_worker_processes, get_max_shutdown_timeout, run_saq_worker
-from litestar_saq.exceptions import ImproperConfigurationError
+from litestar_saq import SAQConfig, SAQPlugin
+from litestar_saq._compat import _PlainConsole
+from litestar_saq.cli import (
+    build_cli_app,
+    get_max_shutdown_timeout,
+    run_saq_worker,
+    show_saq_info,
+    terminate_worker_processes,
+)
+from litestar_saq.exceptions import ImproperConfigurationError, MissingDependencyError
 from tests.conftest import CreateAppFileFixture
 
 pytestmark = pytest.mark.anyio
@@ -44,7 +54,7 @@ app = Litestar(plugins=[saq])
 
 
 def test_run_worker_single_parent_worker_allows_broker_instance_without_dsn(
-    runner: CliRunner, create_app_file: CreateAppFileFixture, root_command: LitestarGroup, mocker: Any
+    runner: CliRunner, create_app_file: CreateAppFileFixture, root_command: Any, mocker: Any
 ) -> None:
     app_file = create_app_file("broker_instance_app.py", content=get_broker_instance_app_config_content())
     patched_run = mocker.patch("litestar_saq.cli.run_saq_worker")
@@ -58,7 +68,7 @@ def test_run_worker_single_parent_worker_allows_broker_instance_without_dsn(
 
 
 def test_run_worker_fork_children_allow_broker_instance_without_dsn_and_terminate_on_exit(
-    runner: CliRunner, create_app_file: CreateAppFileFixture, root_command: LitestarGroup, mocker: Any
+    runner: CliRunner, create_app_file: CreateAppFileFixture, root_command: Any, mocker: Any
 ) -> None:
     app_file = create_app_file("broker_instance_app.py", content=get_broker_instance_app_config_content())
     patched_run = mocker.patch("litestar_saq.cli.run_saq_worker")
@@ -66,7 +76,7 @@ def test_run_worker_fork_children_allow_broker_instance_without_dsn_and_terminat
     fake_proc = MagicMock()
     fake_proc.is_alive.return_value = False
     process = mocker.patch("multiprocessing.Process", return_value=fake_proc)
-    terminate_mock = mocker.patch("litestar_saq.cli._terminate_worker_processes")
+    terminate_mock = mocker.patch("litestar_saq.cli.terminate_worker_processes")
 
     result = runner.invoke(root_command, ["--app", f"{app_file.stem}:app", "workers", "run", "--workers", "2"])
 
@@ -76,8 +86,33 @@ def test_run_worker_fork_children_allow_broker_instance_without_dsn_and_terminat
     terminate_mock.assert_called_once()
 
 
+def test_run_worker_debug_flag_sets_saq_loggers_when_app_debug_is_readonly(
+    runner: CliRunner, create_app_file: CreateAppFileFixture, root_command: Any, mocker: Any
+) -> None:
+    app_file = create_app_file("broker_instance_app.py", content=get_broker_instance_app_config_content())
+    patched_run = mocker.patch("litestar_saq.cli.run_saq_worker")
+    mocker.patch("litestar_saq.cli.enable_app_debug", return_value=False)
+
+    saq_logger = logging.getLogger("saq")
+    plugin_logger = logging.getLogger("litestar_saq")
+    orig_saq_level = saq_logger.level
+    orig_plugin_level = plugin_logger.level
+    try:
+        saq_logger.setLevel(logging.WARNING)
+        plugin_logger.setLevel(logging.WARNING)
+        result = runner.invoke(root_command, ["--app", f"{app_file.stem}:app", "workers", "run", "--debug"])
+
+        assert result.exit_code == 0, result.output
+        assert saq_logger.level == logging.DEBUG
+        assert plugin_logger.level == logging.DEBUG
+        assert patched_run.call_args.kwargs["debug"] is True
+    finally:
+        saq_logger.setLevel(orig_saq_level)
+        plugin_logger.setLevel(orig_plugin_level)
+
+
 def test_run_worker_unknown_queue_raises_configuration_error(
-    runner: CliRunner, create_app_file: CreateAppFileFixture, root_command: LitestarGroup
+    runner: CliRunner, create_app_file: CreateAppFileFixture, root_command: Any
 ) -> None:
     app_file = create_app_file("broker_instance_app.py", content=get_broker_instance_app_config_content())
     result = runner.invoke(root_command, ["--app", f"{app_file.stem}:app", "workers", "run", "--queues", "missing"])
@@ -88,6 +123,26 @@ def test_run_worker_unknown_queue_raises_configuration_error(
     assert "samples" in str(result.exception)
 
 
+def test_build_cli_app_without_click_raises_missing_dependency_error() -> None:
+    with patch.dict(sys.modules, {"click": None}), pytest.raises(MissingDependencyError, match="litestar-saq\\[cli\\]"):
+        build_cli_app()
+
+
+def test_show_saq_info_falls_back_to_plain_text_without_rich(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("litestar_saq.cli.get_console", _PlainConsole)
+    fake_app = types.SimpleNamespace(debug=True)
+    plugin = SAQPlugin(SAQConfig())
+
+    show_saq_info(fake_app, 2, plugin)  # type: ignore[arg-type]
+
+    err = capsys.readouterr().err
+    assert "SAQ version:" in err
+    assert "Debug mode: Enabled" in err
+    assert "Number of Processes: 2" in err
+
+
 def test_terminate_worker_processes_graceful_shutdown() -> None:
     mock_process = Mock(name="test-worker")
     mock_process.is_alive.side_effect = [True, False, False]
@@ -95,7 +150,7 @@ def test_terminate_worker_processes_graceful_shutdown() -> None:
     with patch("litestar_saq.cli.time") as mock_time:
         mock_time.monotonic.side_effect = [0.0, 0.1]
         mock_time.sleep = Mock()
-        _terminate_worker_processes([mock_process], timeout=5.0)
+        terminate_worker_processes([mock_process], timeout=5.0)
 
     mock_process.terminate.assert_called_once()
     mock_process.kill.assert_not_called()
@@ -108,32 +163,34 @@ def test_terminate_worker_processes_force_kill_on_timeout() -> None:
     with patch("litestar_saq.cli.time") as mock_time:
         mock_time.monotonic.side_effect = [0.0, 6.0]
         mock_time.sleep = Mock()
-        _terminate_worker_processes([mock_process], timeout=5.0, join_timeout=2.0)
+        terminate_worker_processes([mock_process], timeout=5.0, join_timeout=2.0)
 
     mock_process.terminate.assert_called_once()
     mock_process.kill.assert_called_once()
     mock_process.join.assert_called_once_with(timeout=2.0)
 
 
-def test_terminate_worker_processes_handles_kill_exception() -> None:
-    mock_process = Mock(name="error-worker")
+def test_terminate_worker_processes_logs_kill_exception(caplog: pytest.LogCaptureFixture) -> None:
+    mock_process = Mock()
+    mock_process.name = "error-worker"
     mock_process.is_alive.return_value = True
     mock_process.kill.side_effect = RuntimeError("Kill failed")
 
-    with patch("litestar_saq.cli.time") as mock_time:
+    with patch("litestar_saq.cli.time") as mock_time, caplog.at_level(logging.ERROR, logger="litestar_saq.cli"):
         mock_time.monotonic.side_effect = [0.0, 6.0]
         mock_time.sleep = Mock()
-        _terminate_worker_processes([mock_process], timeout=5.0)
+        terminate_worker_processes([mock_process], timeout=5.0)
 
     mock_process.terminate.assert_called_once()
     mock_process.kill.assert_called_once()
+    assert any("error-worker" in record.getMessage() for record in caplog.records)
 
 
 def test_terminate_worker_processes_skips_dead_processes() -> None:
     mock_process = Mock(name="dead-worker")
     mock_process.is_alive.return_value = False
 
-    _terminate_worker_processes([mock_process], timeout=5.0)
+    terminate_worker_processes([mock_process], timeout=5.0)
 
     mock_process.terminate.assert_not_called()
     mock_process.kill.assert_not_called()
@@ -148,7 +205,7 @@ def test_terminate_worker_processes_multiple_processes() -> None:
     with patch("litestar_saq.cli.time") as mock_time:
         mock_time.monotonic.side_effect = [0.0, 0.1]
         mock_time.sleep = Mock()
-        _terminate_worker_processes([proc1, proc2], timeout=5.0)
+        terminate_worker_processes([proc1, proc2], timeout=5.0)
 
     proc1.terminate.assert_called_once()
     proc2.terminate.assert_called_once()

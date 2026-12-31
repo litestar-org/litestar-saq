@@ -33,11 +33,12 @@ requires-python = ">=3.11"
 version = "0.9.1"
 
 [project.optional-dependencies]
+cli = ["click"]
 hiredis = ["hiredis"]
 http = ["aiohttp"]
 otel = ["opentelemetry-api", "opentelemetry-sdk"]
 psycopg = ["psycopg[pool,binary]>=3.2.0"]
-redis = ["redis>=4.2,<8.0"]
+redis = ["redis>=4.2,<8.0"]  # Mirrors saq>=0.26.5 redis extra cap
 
 [project.urls]
 Changelog = "https://litestar-org.github.io/litestar-saq/changelog/"
@@ -142,7 +143,6 @@ lint = [
   "pyright",
   "ruff",
   "slotscheck",
-  "types-click",
   "types-croniter",
   "types-redis",
   "zizmor>=1.28.0",
@@ -151,7 +151,7 @@ test = [
   "aiohttp",
   "anyio",
   "coverage[toml]",
-  "httpx",
+  "httpx>=0.29",
   "litestar[jinja,redis,standard]",
   "opentelemetry-api",
   "opentelemetry-sdk",
@@ -170,7 +170,7 @@ test = [
 # Testing #
 ###########
 [tool.pytest.ini_options]
-addopts = ["-ra", "-q", "--strict-markers", "--strict-config", "--dist", "loadgroup"]
+addopts = ["-ra", "-q", "--strict-markers", "--strict-config"]
 filterwarnings = [
   "ignore::DeprecationWarning:pkg_resources.*",
   "ignore::DeprecationWarning:xdist.*",
@@ -266,9 +266,7 @@ ignore = [
   "FBT",
   "ISC001",
   "PERF203",
-  "PGH003",
   "PLC0415",
-  "PLC2701",
   "PLR0913",
   "PLR0917",
   "PLR6301",

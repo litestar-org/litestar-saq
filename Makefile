@@ -148,7 +148,7 @@ clean:                                              ## Cleanup temporary build a
 .PHONY: test
 test:                                               ## Run unit and integration test suites
 	@echo "${INFO} Running test cases..."
-	@uv run pytest -n 2 --quiet
+	@uv run pytest --dist "loadgroup" -n 2 --quiet
 	@echo "${OK} Tests passed"
 
 .PHONY: test-unit
@@ -166,7 +166,7 @@ test-integration:                                   ## Run integration tests bac
 .PHONY: coverage
 coverage:                                           ## Run tests with HTML and XML coverage reports
 	@echo "${INFO} Running tests with coverage..."
-	@uv run pytest --cov=litestar_saq -n 2 --quiet
+	@uv run pytest --dist "loadgroup" --cov=litestar_saq -n 2 --quiet
 	@uv run coverage html >/dev/null 2>&1
 	@uv run coverage xml >/dev/null 2>&1
 	@echo "${OK} Coverage report generated"

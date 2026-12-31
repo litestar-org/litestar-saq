@@ -8,7 +8,7 @@ Litestar integration for [SAQ (Simple Async Queue)](https://github.com/tobymao/s
 pip install litestar-saq
 ```
 
-Optional extras (`redis`, `hiredis`, `psycopg`, `http`, `otel`):
+Optional extras (`cli`, `redis`, `hiredis`, `psycopg`, `http`, `otel`):
 
 ```shell
 pip install "litestar-saq[redis]"

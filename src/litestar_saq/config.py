@@ -1,5 +1,7 @@
 """Configuration objects and broker option types for ``litestar-saq``."""
 
+import logging
+import warnings
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable, MutableMapping
 from dataclasses import dataclass, field
 from datetime import UTC, tzinfo
@@ -15,6 +17,7 @@ from saq.queue.base import Queue
 from saq.types import Context, DumpType, Function, LoadType, PartialTimersDict, QueueInfo, ReceivesContext, WorkerInfo
 
 from litestar_saq.base import CronJob, Job, JsonDict, Worker
+from litestar_saq.exceptions import MissingDependencyError
 from litestar_saq.typing import OPENTELEMETRY_INSTALLED
 
 if TYPE_CHECKING:
@@ -32,6 +35,8 @@ __all__ = (
     "TaskQueues",
     "serializer",
 )
+
+logger = logging.getLogger(__name__)
 
 HookInput: TypeAlias = ReceivesContext[Context] | str | Collection[ReceivesContext[Context] | str] | None
 TaskInput: TypeAlias = Function[Context] | tuple[str, Function[Context] | str] | str
@@ -146,6 +151,18 @@ class SAQConfig:
     """OpenTelemetry mode: ``None`` auto-detects, ``True`` forces on, ``False`` disables."""
     otel_tracer_name: str = "litestar_saq"
     """Tracer name passed to ``opentelemetry.trace.get_tracer``."""
+    logging_config: dict[str, Any] | Callable[[], Any] | Any | None = None
+    """Optional logging configuration applied in SAQ worker processes.
+
+    Accepts a standard-library ``logging.config.dictConfig`` dictionary, a
+    picklable zero-argument callable, or an object exposing ``configure()``.
+    When ``None``, falls back to ``app.logging_config`` on Litestar 2.
+    """
+
+    _user_provided_instances: bool = field(default=False, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        self._user_provided_instances = self.queue_instances is not None
 
     @property
     def signature_namespace(self) -> dict[str, Any]:
@@ -160,6 +177,12 @@ class SAQConfig:
             "NamedDependency": NamedDependency,
         }
 
+    def owned_queue_names(self) -> set[str]:
+        """Return queue names whose broker lifecycle is owned by ``litestar-saq``."""
+        if self._user_provided_instances:
+            return set()
+        return {qc.name for qc in self.queue_configs if qc.owns_broker}
+
     def should_enable_otel(self, app: "Litestar | None" = None, *, plugins: Iterable[object] | None = None) -> bool:
         """Determine whether OpenTelemetry instrumentation should be enabled.
 
@@ -172,9 +195,17 @@ class SAQConfig:
 
         Raises:
             ImproperlyConfiguredException: If ``enable_otel=True`` without ``opentelemetry`` installed.
+                Deprecated for removal in ``1.0.0``, when this will raise ``MissingDependencyError``.
         """
         if self.enable_otel is True:
             if not OPENTELEMETRY_INSTALLED:
+                warnings.warn(
+                    "Raising ImproperlyConfiguredException when enable_otel=True without opentelemetry "
+                    "is deprecated and will raise MissingDependencyError in 1.0.0. "
+                    "Catch (MissingDependencyError, ImproperlyConfiguredException) during the transition.",
+                    DeprecationWarning,
+                    stacklevel=2,
+                )
                 msg = (
                     "enable_otel=True but opentelemetry is not installed. Install with: pip install litestar-saq[otel]"
                 )
@@ -182,18 +213,29 @@ class SAQConfig:
             return True
         if self.enable_otel is False or not OPENTELEMETRY_INSTALLED:
             return False
-        if plugins is not None and _plugins_contain_otel(plugins):
+        if plugins is not None and self._plugins_contain_otel(plugins):
             return True
         if app is not None:
-            return _has_otel_plugin(app)
+            return self._has_otel_plugin(app)
         return False
 
     async def provide_queues(self) -> AsyncGenerator[TaskQueues, None]:
-        """Connect and yield the configured ``TaskQueues`` registry."""
+        """Connect and yield the configured ``TaskQueues`` registry, disconnecting owned queues on exit."""
         queues = self.get_queues()
-        for queue in queues.queues.values():
-            await queue.connect()
-        yield queues
+        owned = self.owned_queue_names()
+        connected_owned: list[Queue] = []
+        try:
+            for name, queue in queues.queues.items():
+                await queue.connect()
+                if name in owned:
+                    connected_owned.append(queue)
+            yield queues
+        finally:
+            for queue in reversed(connected_owned):
+                try:
+                    await queue.disconnect()
+                except Exception:
+                    logger.exception("Error disconnecting SAQ queue %s", queue.name)
 
     def filter_delete_queues(self, queues: list[str]) -> None:
         """Retain only queue configs and instances whose names are in ``queues``."""
@@ -216,6 +258,18 @@ class SAQConfig:
             )
         self.queue_instances = instances
         return TaskQueues(queues=self.queue_instances)
+
+    @staticmethod
+    def _plugins_contain_otel(plugins: Iterable[object]) -> bool:
+        return any(
+            cls.__name__ == "OpenTelemetryPlugin" and cls.__module__.startswith("litestar.plugins.opentelemetry")
+            for plugin in plugins
+            for cls in type(plugin).__mro__
+        )
+
+    @classmethod
+    def _has_otel_plugin(cls, app: "Litestar") -> bool:
+        return cls._plugins_contain_otel(app.plugins.init)
 
 
 @dataclass(slots=True)
@@ -263,7 +317,7 @@ class QueueConfig:
     metadata: JsonDict | None = None
     """Arbitrary metadata published in SAQ worker info."""
     multiprocessing_mode: Literal["multiprocessing", "threading"] = "multiprocessing"
-    """Worker execution backend."""
+    """Deprecated no-op retained for backwards compatibility until ``1.0.0``."""
     separate_process: bool = True
     """Run in a separate worker process when ``True``; attach to Litestar loop when ``False``."""
     shutdown_grace_period_s: int | None = None
@@ -282,6 +336,7 @@ class QueueConfig:
     )
     _queue_class: type[Queue] | None = field(default=None, init=False, repr=False, compare=False)
     _normalized: bool = field(default=False, init=False, repr=False, compare=False)
+    _owns_broker: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self._normalized:
@@ -292,13 +347,28 @@ class QueueConfig:
         if not self.dsn and not self.broker_instance:
             msg = "Must specify either `dsn` or `broker_instance`"
             raise ImproperlyConfiguredException(msg)
+        if isinstance(self.tasks, (str, bytes)):
+            msg = "`tasks` must be a collection of callables or dotted paths, not a bare string"
+            raise ImproperlyConfiguredException(msg)
+        if self.multiprocessing_mode != "multiprocessing":
+            warnings.warn(
+                "`QueueConfig.multiprocessing_mode` has no runtime effect and is deprecated for removal in 1.0.0.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
 
+        self._owns_broker = self.dsn is not None and self.broker_instance is None
         self.tasks = [self._resolve_task(task) for task in self.tasks]
         self.startup = self._normalize_hook_list(self.startup)
         self.shutdown = self._normalize_hook_list(self.shutdown)
         self.before_process = self._normalize_hook_list(self.before_process)
         self.after_process = self._normalize_hook_list(self.after_process)
         self._normalized = True
+
+    @property
+    def owns_broker(self) -> bool:
+        """Return ``True`` when the broker client or pool is constructed from ``dsn``."""
+        return self._owns_broker
 
     @property
     def broker_type(self) -> Literal["redis", "postgres", "http"]:
@@ -341,15 +411,27 @@ class QueueConfig:
             return self.broker_instance
 
         if self.dsn and self.dsn.startswith("redis"):
-            from redis.asyncio import from_url as redis_from_url  # pyright: ignore[reportUnknownVariableType]
-            from saq.queue.redis import RedisQueue
+            try:
+                from redis.asyncio import from_url as redis_from_url  # pyright: ignore[reportUnknownVariableType]
+            except ImportError as exc:
+                raise MissingDependencyError(package="redis", extra="redis") from exc
+            try:
+                from saq.queue.redis import RedisQueue
+            except ImportError as exc:
+                raise MissingDependencyError(package="redis", extra="redis") from exc
 
             self.broker_instance = redis_from_url(self.dsn, **self.broker_instance_options)
             self._broker_type = "redis"
             self._queue_class = RedisQueue
         elif self.dsn and self.dsn.startswith(("postgresql://", "postgres://")):
-            from psycopg_pool import AsyncConnectionPool
-            from saq.queue.postgres import PostgresQueue
+            try:
+                from psycopg_pool import AsyncConnectionPool
+            except ImportError as exc:
+                raise MissingDependencyError(package="psycopg_pool", extra="psycopg") from exc
+            try:
+                from saq.queue.postgres import PostgresQueue
+            except ImportError as exc:
+                raise MissingDependencyError(package="psycopg", extra="psycopg") from exc
 
             self.broker_instance = AsyncConnectionPool(
                 self.dsn, check=AsyncConnectionPool.check_connection, open=False, **self.broker_instance_options
@@ -358,7 +440,10 @@ class QueueConfig:
             self._broker_type = "postgres"
             self._queue_class = PostgresQueue
         elif self.dsn and self.dsn.startswith(("http://", "https://")):
-            from saq.queue.http import HttpQueue
+            try:
+                from saq.queue.http import HttpQueue
+            except ImportError as exc:
+                raise MissingDependencyError(package="aiohttp", extra="http") from exc
 
             http_options: dict[str, Any] = {**self.broker_instance_options, **self.broker_options}
             self.broker_instance = HttpQueue(self.dsn, name=self.name, **http_options)
@@ -405,15 +490,21 @@ class QueueConfig:
     @staticmethod
     def _import_queue_class(broker_type: Literal["redis", "postgres", "http"]) -> type[Queue]:
         if broker_type == "postgres":
-            from saq.queue.postgres import PostgresQueue
-
+            try:
+                from saq.queue.postgres import PostgresQueue
+            except ImportError as exc:
+                raise MissingDependencyError(package="psycopg", extra="psycopg") from exc
             return PostgresQueue
         if broker_type == "redis":
-            from saq.queue.redis import RedisQueue
-
+            try:
+                from saq.queue.redis import RedisQueue
+            except ImportError as exc:
+                raise MissingDependencyError(package="redis", extra="redis") from exc
             return RedisQueue
-        from saq.queue.http import HttpQueue
-
+        try:
+            from saq.queue.http import HttpQueue
+        except ImportError as exc:
+            raise MissingDependencyError(package="aiohttp", extra="http") from exc
         return HttpQueue
 
     @staticmethod
@@ -421,7 +512,8 @@ class QueueConfig:
         try:
             module = import_module(module_path)
             cls = getattr(module, class_name)
-        except Exception:  # noqa: BLE001
+        except (ImportError, AttributeError):
+            logger.debug("Optional broker class %s.%s unavailable", module_path, class_name, exc_info=True)
             return False
         return isinstance(obj, cls)
 
@@ -444,28 +536,7 @@ class QueueConfig:
         return task
 
     @staticmethod
-    def _get_or_import_task(
-        task_or_import_string: "str | tuple[str, Function[Context]] | ReceivesContext[Context]",
-    ) -> ReceivesContext[Context]:
+    def _get_or_import_task(task_or_import_string: "str | ReceivesContext[Context]") -> ReceivesContext[Context]:
         if isinstance(task_or_import_string, str):
             return cast("ReceivesContext[Context]", import_string(task_or_import_string))
-        if isinstance(task_or_import_string, tuple):
-            return cast("ReceivesContext[Context]", task_or_import_string[1])
         return task_or_import_string
-
-
-def _plugins_contain_otel(plugins: Iterable[object]) -> bool:
-    try:
-        from litestar.plugins.opentelemetry import OpenTelemetryPlugin
-    except ImportError:
-        return False
-    return any(isinstance(plugin, OpenTelemetryPlugin) for plugin in plugins)
-
-
-def _has_otel_plugin(app: "Litestar") -> bool:
-    try:
-        from litestar.plugins.opentelemetry import OpenTelemetryPlugin
-
-        return bool(app.plugins.get(OpenTelemetryPlugin))
-    except (ImportError, KeyError):
-        return False

@@ -81,24 +81,14 @@ class HeartbeatManager:
 
     def stop(self) -> None:
         """Signal the daemon thread to stop and wait up to 5 seconds synchronously."""
-        self._stop_event.set()
-        loop = self._loop
-        wake_event = self._wake_event
-        if loop is not None and wake_event is not None and not loop.is_closed():
-            with contextlib.suppress(RuntimeError):
-                loop.call_soon_threadsafe(wake_event.set)
+        self._signal_stop()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=5.0)
             logger.debug("HeartbeatManager stopped")
 
     async def astop(self) -> None:
         """Stop the heartbeat manager without blocking the active event loop."""
-        self._stop_event.set()
-        loop = self._loop
-        wake_event = self._wake_event
-        if loop is not None and wake_event is not None and not loop.is_closed():
-            with contextlib.suppress(RuntimeError):
-                loop.call_soon_threadsafe(wake_event.set)
+        self._signal_stop()
         thread = self._thread
         if thread is not None and thread.is_alive():
             await asyncio.to_thread(thread.join, 5.0)
@@ -120,6 +110,14 @@ class HeartbeatManager:
         """Record a deduplicated, thread-safe heartbeat request for ``job_id``."""
         with self._pending_lock:
             self._pending.add(job_id)
+
+    def _signal_stop(self) -> None:
+        self._stop_event.set()
+        loop = self._loop
+        wake_event = self._wake_event
+        if loop is not None and wake_event is not None and not loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(wake_event.set)
 
     def _run(self) -> None:
         if self._owner_loop is not None:
@@ -211,7 +209,7 @@ class HeartbeatManager:
 
     async def _batch_update_redis(self, jobs: list["Job"]) -> None:
         queue: Any = self._queue
-        now_ts = _now()
+        now_ts = int(time.time() * 1000)
         for job in jobs:
             job.touched = now_ts
 
@@ -224,7 +222,7 @@ class HeartbeatManager:
             results = await asyncio.gather(*(queue.notify(job) for job in jobs), return_exceptions=True)
             for job, result in zip(jobs, results, strict=True):
                 if isinstance(result, Exception):
-                    logger.debug("Failed to notify for job %s", job.id)
+                    logger.debug("Failed to notify for job %s", job.id, exc_info=result)
         except Exception:
             logger.warning("Redis pipeline failed, falling back to sequential updates", exc_info=True)
             await self._batch_update_fallback(jobs)
@@ -238,7 +236,7 @@ class HeartbeatManager:
             return
 
         queue: Any = self._queue
-        now_ts = _now()
+        now_ts = int(time.time() * 1000)
         for job in jobs:
             job.touched = now_ts
 
@@ -268,8 +266,3 @@ class HeartbeatManager:
                 await job.update()
             except Exception:
                 logger.warning("Failed to update job %s", job.id, exc_info=True)
-
-
-def _now() -> int:
-    """Return the current UNIX timestamp in milliseconds."""
-    return int(time.time() * 1000)

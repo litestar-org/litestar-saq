@@ -1,21 +1,21 @@
 """Tests for ``SAQPlugin`` lifecycle, OTEL auto-detection, and configuration wiring."""
 
 import signal
-import types
-from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from typing import Any, get_type_hints
+from unittest.mock import AsyncMock, MagicMock, Mock
 
+import litestar.di
 import pytest
 from litestar import Litestar, get
-from litestar.cli._utils import LitestarGroup
 from litestar.connection import ASGIConnection
-from litestar.di import NamedDependency, Provide
+from litestar.di import NamedDependency
 from litestar.exceptions import NotAuthorizedException
 from litestar.handlers import BaseRouteHandler
 from litestar.plugins import CLIPlugin, InitPlugin
 from litestar.testing import TestClient
 
 from litestar_saq import QueueConfig, SAQConfig, SAQPlugin, TaskQueues
+from litestar_saq._compat import build_provider, import_litestar_group
 
 
 async def _dummy_task(_ctx: dict[str, Any]) -> None:
@@ -23,7 +23,7 @@ async def _dummy_task(_ctx: dict[str, Any]) -> None:
 
 
 def test_on_cli_init_registers_workers_command() -> None:
-    cli_group = Mock(spec=LitestarGroup)
+    cli_group = Mock(spec=import_litestar_group())
     plugin = SAQPlugin(SAQConfig())
 
     plugin.on_cli_init(cli_group)
@@ -59,11 +59,11 @@ def test_get_workers_forwards_heartbeat_settings() -> None:
 
 
 def test_on_app_init_auto_detects_opentelemetry_plugin() -> None:
-    class FakeOpenTelemetryPlugin(InitPlugin):
-        pass
-
-    fake_module = types.ModuleType("litestar.plugins.opentelemetry")
-    fake_module.OpenTelemetryPlugin = FakeOpenTelemetryPlugin  # type: ignore[attr-defined]
+    otel_cls = type(
+        "OpenTelemetryPlugin",
+        (InitPlugin,),
+        {"__module__": "litestar.plugins.opentelemetry.plugin", "middleware": staticmethod(lambda app: app)},
+    )
 
     plugin = SAQPlugin(
         SAQConfig(
@@ -72,8 +72,7 @@ def test_on_app_init_auto_detects_opentelemetry_plugin() -> None:
         )
     )
 
-    with patch.dict("sys.modules", {"litestar.plugins.opentelemetry": fake_module}):
-        Litestar(plugins=[FakeOpenTelemetryPlugin(), plugin])
+    Litestar(plugins=[otel_cls(), plugin])
 
     assert plugin._enable_otel is True
     assert plugin.get_workers()["traced"]._enable_otel is True
@@ -109,11 +108,13 @@ def test_shutdown_timeout_includes_cancellation_hard_deadline() -> None:
     assert plugin._get_shutdown_timeout() == 15.5
 
 
-def test_server_lifespan_restores_signal_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_server_lifespan_restores_signal_handlers_and_terminates_once(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_process = MagicMock()
     fake_process.is_alive.return_value = False
     monkeypatch.setattr("litestar_saq.plugin.Process", lambda **_kwargs: fake_process)
     monkeypatch.setattr("litestar_saq.cli.requires_multiprocessing_safe_args", lambda: False)
+    terminate_mock = Mock()
+    monkeypatch.setattr("litestar_saq.cli.terminate_worker_processes", terminate_mock)
 
     plugin = SAQPlugin(
         SAQConfig(
@@ -127,19 +128,147 @@ def test_server_lifespan_restores_signal_handlers(monkeypatch: pytest.MonkeyPatc
     orig_sigint = signal.getsignal(signal.SIGINT)
 
     with plugin.server_lifespan(app):
-        assert signal.getsignal(signal.SIGTERM) is not orig_sigterm
+        installed_handler = signal.getsignal(signal.SIGTERM)
+        assert installed_handler is not orig_sigterm
         assert signal.getsignal(signal.SIGINT) is not orig_sigint
 
     assert signal.getsignal(signal.SIGTERM) is orig_sigterm
     assert signal.getsignal(signal.SIGINT) is orig_sigint
+    terminate_mock.assert_called_once()
 
 
-def test_plugin_inherits_init_plugin_and_preserves_slots() -> None:
+def test_server_lifespan_signal_handler_terminates_workers_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_process = MagicMock()
+    fake_process.is_alive.return_value = False
+    monkeypatch.setattr("litestar_saq.plugin.Process", lambda **_kwargs: fake_process)
+    monkeypatch.setattr("litestar_saq.cli.requires_multiprocessing_safe_args", lambda: False)
+    terminate_mock = Mock()
+    monkeypatch.setattr("litestar_saq.cli.terminate_worker_processes", terminate_mock)
+
+    plugin = SAQPlugin(
+        SAQConfig(
+            use_server_lifespan=True,
+            queue_configs=[QueueConfig(dsn="redis://localhost:6379/0", name="default", tasks=[_dummy_task])],
+        )
+    )
+    app = Litestar(plugins=[plugin])
+    orig_sigterm = signal.getsignal(signal.SIGTERM)
+
+    with pytest.raises(SystemExit) as exc_info, plugin.server_lifespan(app):
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler)
+        handler(signal.SIGTERM, None)
+
+    assert exc_info.value.code == 0
+    assert signal.getsignal(signal.SIGTERM) is orig_sigterm
+    terminate_mock.assert_called_once()
+
+
+def test_server_lifespan_disabled_skips_cli_imports(monkeypatch: pytest.MonkeyPatch) -> None:
+    plugin = SAQPlugin(SAQConfig(use_server_lifespan=False))
+    app = Litestar(plugins=[plugin])
+    monkeypatch.setattr(
+        "litestar_saq.plugin.get_console", Mock(side_effect=AssertionError("should not load console when disabled"))
+    )
+
+    with plugin.server_lifespan(app):
+        pass
+
+
+def test_plugin_inherits_init_and_cli_plugin() -> None:
     plugin = SAQPlugin(SAQConfig())
 
     assert isinstance(plugin, InitPlugin)
     assert isinstance(plugin, CLIPlugin)
-    assert not hasattr(plugin, "__dict__")
+
+
+def test_provider_signatures_resolve_at_runtime() -> None:
+    cfg = SAQConfig()
+
+    assert get_type_hints(cfg.get_queues)["return"] is TaskQueues
+    assert "return" in get_type_hints(cfg.provide_queues)
+
+
+def test_on_app_init_preserves_user_dependency_override() -> None:
+    @get("/override")
+    async def check_override(task_queues: NamedDependency[str]) -> dict[str, str]:
+        return {"value": task_queues}
+
+    plugin = SAQPlugin(SAQConfig())
+    app = Litestar(
+        route_handlers=[check_override],
+        dependencies={
+            "task_queues": build_provider(lambda: "custom", key="task_queues", scope="app", sync_to_thread=False)
+        },
+        plugins=[plugin],
+    )
+
+    with TestClient(app) as client:
+        resp = client.get("/override")
+        assert resp.status_code == 200
+        assert resp.json() == {"value": "custom"}
+
+
+def test_app_lifespan_connects_and_disconnects_only_owned_queues(monkeypatch: pytest.MonkeyPatch) -> None:
+    owned_queue = MagicMock()
+    owned_queue.name = "owned"
+    owned_queue.connect = AsyncMock()
+    owned_queue.disconnect = AsyncMock()
+
+    user_queue = MagicMock()
+    user_queue.name = "external"
+    user_queue.connect = AsyncMock()
+    user_queue.disconnect = AsyncMock()
+
+    qc_owned = QueueConfig(dsn="redis://localhost:6379/0", name="owned")
+    monkeypatch.setattr(QueueConfig, "build_queue", lambda self, **_kwargs: owned_queue)
+
+    owned_plugin = SAQPlugin(SAQConfig(queue_configs=[qc_owned]))
+    with TestClient(Litestar(plugins=[owned_plugin])):
+        owned_queue.connect.assert_awaited_once()
+        owned_queue.disconnect.assert_not_awaited()
+    owned_queue.disconnect.assert_awaited_once()
+
+    external_plugin = SAQPlugin(
+        SAQConfig(
+            queue_configs=[QueueConfig(dsn="redis://localhost:6379/0", name="external")],
+            queue_instances={"external": user_queue},
+        )
+    )
+    with TestClient(Litestar(plugins=[external_plugin])):
+        user_queue.connect.assert_awaited_once()
+    user_queue.disconnect.assert_not_awaited()
+
+
+@pytest.mark.skipif(getattr(litestar.di, "TypeDependency", None) is None, reason="TypeDependency requires Litestar 3")
+def test_type_dependency_injection_on_litestar_v3() -> None:
+    type_dependency = getattr(litestar.di, "TypeDependency")
+
+    class DummyQueue:
+        name = "default"
+
+        async def connect(self) -> None:
+            return None
+
+        async def disconnect(self) -> None:
+            return None
+
+    @get("/typed")
+    async def typed_route(queues: type_dependency[TaskQueues]) -> dict[str, str]:  # type: ignore[valid-type]
+        return {"queue": queues.get("default").name}
+
+    plugin = SAQPlugin(
+        SAQConfig(
+            queue_configs=[QueueConfig(dsn="redis://localhost:6379/0", name="default")],
+            queue_instances={"default": DummyQueue()},  # type: ignore[dict-item]
+        )
+    )
+    app = Litestar(route_handlers=[typed_route], plugins=[plugin])
+
+    with TestClient(app) as client:
+        resp = client.get("/typed")
+        assert resp.status_code == 200
+        assert resp.json() == {"queue": "default"}
 
 
 def test_web_ui_works_with_custom_queues_dependency_key() -> None:
@@ -176,7 +305,9 @@ def test_web_ui_works_with_custom_queues_dependency_key() -> None:
     )
     app = Litestar(
         route_handlers=[custom_route],
-        dependencies={"task_queues": Provide(lambda: "user-owned", sync_to_thread=False)},
+        dependencies={
+            "task_queues": build_provider(lambda: "user-owned", key="task_queues", scope="app", sync_to_thread=False)
+        },
         plugins=[plugin],
     )
 

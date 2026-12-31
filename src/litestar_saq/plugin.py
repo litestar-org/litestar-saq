@@ -1,36 +1,47 @@
 """Litestar plugin integrating SAQ queues, workers, CLI commands, and web UI."""
 
+import contextlib
+import logging
 import signal
-import sys
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from multiprocessing import Process
 from typing import TYPE_CHECKING, Any, cast
 
 from litestar import Router
-from litestar.di import Provide
 from litestar.plugins import CLIPlugin, InitPlugin
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
+from litestar_saq._compat import (
+    build_provider,
+    get_console,
+    register_type_provider,
+    resolve_outer_scope,
+    resolve_worker_logging_config,
+)
 from litestar_saq.base import Worker
+from litestar_saq.config import TaskQueues
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Generator
+    from collections.abc import AsyncGenerator, Collection, Generator
 
     from click import Group
-    from litestar import Litestar
+    from litestar import Controller, Litestar
     from litestar.config.app import AppConfig
     from saq.queue.base import Queue
     from saq.types import Context, Function, ReceivesContext
 
-    from litestar_saq.config import SAQConfig, TaskQueues
+    from litestar_saq.config import SAQConfig
 
 __all__ = ("SAQPlugin",)
 
+logger = logging.getLogger(__name__)
+
 
 class SAQPlugin(InitPlugin, CLIPlugin):
-    """Litestar plugin managing SAQ task queues, worker processes, and web UI."""
+    """Litestar plugin managing SAQ task queues, worker processes, and web UI.
 
-    __slots__ = ("_config", "_enable_otel", "_otel_tracer", "_processes", "_shutdown_timeout", "_worker_instances")
+    Omits ``__slots__`` because Litestar 3's ``CLIPlugin`` base class is unslotted.
+    """
 
     DEFAULT_SHUTDOWN_TIMEOUT = 5.0
     SHUTDOWN_BUFFER = 2.0
@@ -39,6 +50,7 @@ class SAQPlugin(InitPlugin, CLIPlugin):
     def __init__(self, config: "SAQConfig") -> None:
         """Initialize ``SAQPlugin`` with ``config``."""
         self._config = config
+        self._controller: type[Controller] | None = None
         self._worker_instances: dict[str, Worker] | None = None
         self._enable_otel: bool | None = None
         self._otel_tracer: Any = None
@@ -59,14 +71,24 @@ class SAQPlugin(InitPlugin, CLIPlugin):
     def on_app_init(self, app_config: "AppConfig") -> "AppConfig":
         """Configure the Litestar application for use with SAQ.
 
-        Registers the ``TaskQueues`` dependency, optional SAQ web UI and static
-        files router, signature namespace entries, OpenTelemetry auto-detection
-        against ``app_config.plugins``, and worker startup/shutdown hooks.
+        Registers the ``TaskQueues`` dependency by name and type, optional SAQ
+        web UI and static files router, signature namespace entries,
+        OpenTelemetry auto-detection against ``app_config.plugins``, and the
+        application lifespan managing queue connections and worker hooks.
         """
         from litestar_saq.controllers import build_controller  # pyright: ignore[reportUnknownVariableType]
 
-        queues_provider = Provide(dependency=self._config.provide_queues)
-        app_config.dependencies.update({self._config.queues_dependency_key: queues_provider})
+        scope = resolve_outer_scope(app_config)
+        queues_provider = build_provider(
+            self._config.get_queues,
+            key=self._config.queues_dependency_key,
+            scope=scope,
+            sync_to_thread=False,
+            use_cache=True,
+        )
+        app_config.dependencies.setdefault(self._config.queues_dependency_key, queues_provider)
+        register_type_provider(app_config, TaskQueues, self._config.get_queues, scope=scope, sync_to_thread=False)
+
         if self._config.web_enabled:
             app_config.route_handlers.append(
                 create_static_files_router(
@@ -78,27 +100,29 @@ class SAQPlugin(InitPlugin, CLIPlugin):
                     include_in_schema=False,
                 )
             )
-            controller = build_controller(
-                self._config.web_path,
-                self._config.web_guards,  # pyright: ignore[reportUnknownMemberType]
-                self._config.web_include_in_schema,
-            )
+            if self._controller is None:
+                self._controller = build_controller(
+                    self._config.web_path,
+                    self._config.web_guards,  # pyright: ignore[reportUnknownMemberType]
+                    self._config.web_include_in_schema,
+                )
             if self._config.queues_dependency_key != "task_queues":
+                web_provider = build_provider(
+                    self._config.get_queues, key="task_queues", scope=scope, sync_to_thread=False, use_cache=True
+                )
                 app_config.route_handlers.append(
-                    Router(path="/", route_handlers=[controller], dependencies={"task_queues": queues_provider})
+                    Router(path="/", route_handlers=[self._controller], dependencies={"task_queues": web_provider})
                 )
             else:
-                app_config.route_handlers.append(controller)
-        app_config.signature_namespace.update(self._config.signature_namespace)
+                app_config.route_handlers.append(self._controller)
+
+        for key, value in self._config.signature_namespace.items():
+            app_config.signature_namespace.setdefault(key, value)
 
         if self._enable_otel is None:
             self._enable_otel = self._config.should_enable_otel(plugins=app_config.plugins)
 
-        workers = self.get_workers()
-        for worker in workers.values():
-            app_config.on_startup.append(worker.on_app_startup)
-            app_config.on_shutdown.append(worker.on_app_shutdown)
-        app_config.on_shutdown.append(self.remove_workers)
+        app_config.lifespan.append(self._app_lifespan)  # pyright: ignore[reportUnknownMemberType]
         return app_config
 
     def get_workers(self) -> dict[str, Worker]:
@@ -145,7 +169,7 @@ class SAQPlugin(InitPlugin, CLIPlugin):
         """Clear cached worker instances."""
         self._worker_instances = None
 
-    def get_queues(self) -> "TaskQueues":
+    def get_queues(self) -> TaskQueues:
         """Return the configured ``TaskQueues`` registry."""
         return self._config.get_queues()
 
@@ -156,7 +180,9 @@ class SAQPlugin(InitPlugin, CLIPlugin):
     @contextmanager
     def server_lifespan(self, app: "Litestar") -> "Generator[None, None, None]":
         """Spawn and manage worker child processes alongside the Litestar server."""
-        from litestar.cli._utils import console
+        if not self._config.use_server_lifespan:
+            yield
+            return
 
         from litestar_saq.cli import (
             prepare_config_for_spawn,
@@ -165,31 +191,44 @@ class SAQPlugin(InitPlugin, CLIPlugin):
             run_worker_in_child,
         )
 
-        if not self._config.use_server_lifespan:
-            yield
-            return
-
+        console = get_console()
         console.rule("[yellow]Starting SAQ Workers[/]", align="left")
         self._processes = []
         self._shutdown_timeout = self._get_shutdown_timeout()
 
-        original_sigterm = signal.getsignal(signal.SIGTERM)
-        original_sigint = signal.getsignal(signal.SIGINT)
+        original_sigterm: Any = None
+        original_sigint: Any = None
+        signals_installed = False
+
+        def restore_signals() -> None:
+            nonlocal signals_installed
+            if not signals_installed:
+                return
+            signals_installed = False
+            with contextlib.suppress(ValueError):
+                if original_sigterm is not None:
+                    signal.signal(signal.SIGTERM, original_sigterm)
+                if original_sigint is not None:
+                    signal.signal(signal.SIGINT, original_sigint)
 
         def handle_shutdown(_signum: int, _frame: Any) -> None:
-            console.print(
-                f"[yellow]Received shutdown signal, stopping workers (timeout: {self._shutdown_timeout:.1f}s)...[/]"
-            )
-            self._terminate_workers(self._processes, timeout=self._shutdown_timeout)
-            sys.exit(0)
+            restore_signals()
+            raise SystemExit(0)
 
-        signal.signal(signal.SIGTERM, handle_shutdown)
-        signal.signal(signal.SIGINT, handle_shutdown)
+        try:
+            original_sigterm = signal.getsignal(signal.SIGTERM)
+            original_sigint = signal.getsignal(signal.SIGINT)
+            signal.signal(signal.SIGTERM, handle_shutdown)
+            signal.signal(signal.SIGINT, handle_shutdown)
+            signals_installed = True
+        except ValueError:
+            signals_installed = False
 
         requires_safe_args = requires_multiprocessing_safe_args()
         child_config = prepare_config_for_spawn(self._config) if requires_safe_args else self._config
+        logging_config = resolve_worker_logging_config(app, self._config)
         child_logging_config = (
-            prepare_logging_config_for_spawn(app.logging_config) if requires_safe_args else app.logging_config
+            prepare_logging_config_for_spawn(logging_config) if requires_safe_args else logging_config
         )
 
         try:
@@ -208,11 +247,39 @@ class SAQPlugin(InitPlugin, CLIPlugin):
             console.print(f"[red]Error in worker processes: {exc}[/]")
             raise
         finally:
+            restore_signals()
             console.print(f"[yellow]Shutting down SAQ workers (timeout: {self._shutdown_timeout:.1f}s)...[/]")
             self._terminate_workers(self._processes, timeout=self._shutdown_timeout)
-            signal.signal(signal.SIGTERM, original_sigterm)
-            signal.signal(signal.SIGINT, original_sigint)
             console.print("[yellow]SAQ workers stopped.[/]")
+
+    @asynccontextmanager
+    async def _app_lifespan(self, _app: "Litestar") -> "AsyncGenerator[None, None]":
+        queues = self.get_queues()
+        owned = self._config.owned_queue_names()
+        workers = self.get_workers()
+        connected_owned: list[Queue] = []
+        started_workers: list[Worker] = []
+        try:
+            for name, queue in queues.queues.items():
+                await queue.connect()
+                if name in owned:
+                    connected_owned.append(queue)
+            for worker in workers.values():
+                await worker.on_app_startup()
+                started_workers.append(worker)
+            yield
+        finally:
+            for worker in reversed(started_workers):
+                try:
+                    await worker.on_app_shutdown()
+                except Exception:
+                    logger.exception("Error shutting down SAQ worker for queue %s", worker.queue.name)
+            self.remove_workers()
+            for queue in reversed(connected_owned):
+                try:
+                    await queue.disconnect()
+                except Exception:
+                    logger.exception("Error disconnecting SAQ queue %s", queue.name)
 
     def _get_otel_tracer(self) -> Any:
         if self._otel_tracer is None:

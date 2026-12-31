@@ -1,10 +1,9 @@
 """Redis-backed CLI integration tests for ``litestar workers``."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from click.testing import CliRunner
-from litestar.cli._utils import LitestarGroup
 from redis.asyncio import Redis
 
 from tests.conftest import CreateAppFileFixture
@@ -53,7 +52,7 @@ app = Litestar(plugins=[saq], route_handlers=[SampleController])
 async def test_basic_command(
     runner: CliRunner,
     create_app_file: CreateAppFileFixture,
-    root_command: LitestarGroup,
+    root_command: Any,
     redis_service: "RedisService",
     redis: Redis,
 ) -> None:

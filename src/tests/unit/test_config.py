@@ -1,8 +1,11 @@
 """Tests for queue and plugin configuration objects."""
 
 import importlib
+import logging
+import sys
 import types
 from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from litestar.di import NamedDependency
@@ -11,6 +14,7 @@ from saq.queue.http import HttpQueue
 
 import litestar_saq.exceptions
 from litestar_saq import HttpQueueOptions, PostgresQueueOptions, QueueConfig, SAQConfig, startup_logger
+from litestar_saq.exceptions import MissingDependencyError
 
 
 async def sample_task(_ctx: dict[str, Any]) -> str:
@@ -122,6 +126,16 @@ def test_bare_string_lifecycle_hook_imports_function(hook_field: str) -> None:
     assert getattr(config, hook_field) == [startup_logger]
 
 
+def test_bare_string_tasks_rejected() -> None:
+    with pytest.raises(ImproperlyConfiguredException, match="bare string"):
+        QueueConfig(dsn="redis://localhost:6379/0", tasks="tests.unit.test_config.sample_task")  # type: ignore[arg-type]
+
+
+def test_multiprocessing_mode_threading_warns_deprecated() -> None:
+    with pytest.warns(DeprecationWarning, match="multiprocessing_mode"):
+        QueueConfig(dsn="redis://localhost:6379/0", multiprocessing_mode="threading")
+
+
 def test_task_alias_tuples_preserved_and_resolved() -> None:
     config = QueueConfig(
         dsn="redis://localhost:6379/0",
@@ -147,6 +161,36 @@ def test_queue_config_connection_validation(kwargs: dict[str, Any], match: str) 
         QueueConfig(**kwargs)
 
 
+@pytest.mark.parametrize(
+    ("dsn", "blocked_module", "expected_extra"),
+    [
+        ("redis://localhost:6379/0", "redis.asyncio", "litestar-saq[redis]"),
+        ("postgresql://user:pass@localhost/db", "psycopg_pool", "litestar-saq[psycopg]"),
+        ("http://localhost:8080/proxy", "saq.queue.http", "litestar-saq[http]"),
+    ],
+)
+def test_missing_broker_dependency_raises_missing_dependency_error(
+    dsn: str, blocked_module: str, expected_extra: str
+) -> None:
+    config = QueueConfig(dsn=dsn)
+    with patch.dict(sys.modules, {blocked_module: None}), pytest.raises(MissingDependencyError) as exc_info:
+        config.get_broker()
+
+    assert expected_extra in str(exc_info.value)
+
+
+def test_is_instance_of_logs_debug_on_import_error_and_propagates_unexpected(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="litestar_saq.config"):
+        assert QueueConfig._is_instance_of(object(), "nonexistent_broker_mod_xyz", "Client") is False
+    assert any("nonexistent_broker_mod_xyz.Client" in record.getMessage() for record in caplog.records)
+
+    monkeypatch.setattr("litestar_saq.config.import_module", Mock(side_effect=RuntimeError("boom")))
+    with pytest.raises(RuntimeError, match="boom"):
+        QueueConfig._is_instance_of(object(), "broken_mod", "Client")
+
+
 def test_signature_namespace_includes_named_dependency() -> None:
     cfg = SAQConfig()
     assert cfg.signature_namespace["NamedDependency"] is NamedDependency
@@ -161,12 +205,37 @@ def test_background_task_error_not_importable() -> None:
     assert not hasattr(litestar_saq.exceptions, "BackgroundTaskError")
 
 
-def test_should_enable_otel_raises_when_forced_without_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_should_enable_otel_raises_and_warns_when_forced_without_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("litestar_saq.config.OPENTELEMETRY_INSTALLED", False)
     cfg = SAQConfig(enable_otel=True)
 
-    with pytest.raises(ImproperlyConfiguredException, match="opentelemetry is not installed"):
+    with (
+        pytest.warns(DeprecationWarning, match="MissingDependencyError"),
+        pytest.raises(ImproperlyConfiguredException, match="opentelemetry is not installed"),
+    ):
         cfg.should_enable_otel()
+
+
+@pytest.mark.anyio
+async def test_provide_queues_disconnects_owned_queues_on_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    queue = MagicMock()
+    queue.name = "owned"
+    queue.connect = AsyncMock()
+    queue.disconnect = AsyncMock()
+
+    qc = QueueConfig(dsn="redis://localhost:6379/0", name="owned")
+    monkeypatch.setattr(QueueConfig, "build_queue", lambda self, **_kwargs: queue)
+    cfg = SAQConfig(queue_configs=[qc])
+
+    gen = cfg.provide_queues()
+    yielded = await anext(gen)
+    assert yielded.get("owned") is queue
+    queue.connect.assert_awaited_once()
+    queue.disconnect.assert_not_awaited()
+
+    with pytest.raises(StopAsyncIteration):
+        await anext(gen)
+    queue.disconnect.assert_awaited_once()
 
 
 def test_filter_delete_queues_prunes_configs_and_instances() -> None:

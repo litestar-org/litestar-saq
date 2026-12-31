@@ -1,7 +1,7 @@
 """Litestar controller serving the SAQ web UI and JSON monitoring API."""
 
 import html
-from functools import lru_cache
+import logging
 from typing import TYPE_CHECKING, Any, cast
 
 from litestar import Controller, MediaType, Response, get, post
@@ -21,6 +21,8 @@ if TYPE_CHECKING:
     from litestar_saq.base import Job
 
 __all__ = ("build_controller", "get_queue_or_404", "job_info")
+
+logger = logging.getLogger(__name__)
 
 
 async def job_info(queue: "Queue", job_id: str) -> "Job":
@@ -46,7 +48,7 @@ def build_controller(
     controller_guards: "list[Guard] | None" = None,  # pyright: ignore[reportUnknownParameterType]
     include_in_schema_: bool = False,
 ) -> type[Controller]:
-    """Build and cache the ``SAQController`` class for the web UI and API.
+    """Build the ``SAQController`` class for the web UI and API.
 
     Args:
         url_base: Base URL path where endpoints are mounted.
@@ -56,16 +58,6 @@ def build_controller(
     Returns:
         Configured ``SAQController`` subclass.
     """
-    guards_tuple = tuple(controller_guards) if controller_guards else None  # pyright: ignore[reportUnknownArgumentType,reportUnknownVariableType]
-    return _build_controller_cached(url_base, guards_tuple, include_in_schema_)  # pyright: ignore[reportUnknownArgumentType]
-
-
-@lru_cache(typed=True)
-def _build_controller_cached(
-    url_base: str,
-    controller_guards: "tuple[Guard, ...] | None",  # pyright: ignore[reportUnknownParameterType]
-    include_in_schema_: bool,
-) -> type[Controller]:
     guards_list = list(controller_guards) if controller_guards else None  # pyright: ignore[reportUnknownArgumentType,reportUnknownVariableType]
     normalized_root = url_base.rstrip("/") or "/saq"
     escaped_root = html.escape(normalized_root)
@@ -195,8 +187,8 @@ def _build_controller_cached(
                 queues_info = [await queue.info() for queue in task_queues.queues.values()]
                 if queues_info:
                     return Response(content="OK", media_type=MediaType.TEXT)
-            except Exception:  # noqa: BLE001, S110
-                pass
+            except Exception:
+                logger.warning("SAQ health check failed", exc_info=True)
             return Response(
                 content="Service Unavailable", media_type=MediaType.TEXT, status_code=HTTP_500_INTERNAL_SERVER_ERROR
             )

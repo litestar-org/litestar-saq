@@ -40,7 +40,8 @@ Install `litestar-saq` directly if you already manage your broker driver depende
 
 | Extra | Packages Installed | Use Case |
 | --- | --- | --- |
-| `redis` | `redis>=4.2,<8.0` | Redis queue backend (`redis://`, `rediss://`, `redis+unix://`) |
+| `cli` | `click` | Worker CLI commands (pair with `litestar[cli]` to run `litestar workers`) |
+| `redis` | `redis>=4.2,<8.0` | Redis queue backend (`redis://`, `rediss://`, `redis+unix://`); capped at `<8.0` to match `saq>=0.26.5` |
 | `hiredis` | `hiredis` | Faster C response parser for Redis |
 | `psycopg` | `psycopg[pool,binary]>=3.2.0` | PostgreSQL queue backend (`postgresql://`, `postgres://`) |
 | `http` | `aiohttp` | HTTP queue backend (`http://`, `https://`) |

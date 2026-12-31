@@ -1499,6 +1499,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+cli = [
+    { name = "click" },
+]
 hiredis = [
     { name = "hiredis" },
 ]
@@ -1547,7 +1550,6 @@ dev = [
     { name = "slotscheck" },
     { name = "sniffio" },
     { name = "structlog" },
-    { name = "types-click" },
     { name = "types-croniter" },
     { name = "types-redis" },
     { name = "zensical" },
@@ -1566,7 +1568,6 @@ lint = [
     { name = "pyright" },
     { name = "ruff" },
     { name = "slotscheck" },
-    { name = "types-click" },
     { name = "types-croniter" },
     { name = "types-redis" },
     { name = "zizmor" },
@@ -1593,6 +1594,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'http'" },
+    { name = "click", marker = "extra == 'cli'" },
     { name = "hiredis", marker = "extra == 'hiredis'" },
     { name = "litestar", specifier = ">=2.25.0" },
     { name = "opentelemetry-api", marker = "extra == 'otel'" },
@@ -1601,7 +1603,7 @@ requires-dist = [
     { name = "redis", marker = "extra == 'redis'", specifier = ">=4.2,<8.0" },
     { name = "saq", specifier = ">=0.26.5" },
 ]
-provides-extras = ["hiredis", "http", "otel", "psycopg", "redis"]
+provides-extras = ["cli", "hiredis", "http", "otel", "psycopg", "redis"]
 
 [package.metadata.requires-dev]
 build = [{ name = "bump-my-version" }]
@@ -1611,7 +1613,7 @@ dev = [
     { name = "bump-my-version" },
     { name = "codespell" },
     { name = "coverage", extras = ["toml"] },
-    { name = "httpx" },
+    { name = "httpx", specifier = ">=0.29" },
     { name = "litestar", extras = ["jinja", "redis", "standard"] },
     { name = "mkdocstrings-python", specifier = ">=2.0.1" },
     { name = "mypy" },
@@ -1631,7 +1633,6 @@ dev = [
     { name = "slotscheck" },
     { name = "sniffio" },
     { name = "structlog" },
-    { name = "types-click" },
     { name = "types-croniter" },
     { name = "types-redis" },
     { name = "zensical", specifier = ">=0.0.71" },
@@ -1649,7 +1650,6 @@ lint = [
     { name = "pyright" },
     { name = "ruff" },
     { name = "slotscheck" },
-    { name = "types-click" },
     { name = "types-croniter" },
     { name = "types-redis" },
     { name = "zizmor", specifier = ">=1.28.0" },
@@ -1658,7 +1658,7 @@ test = [
     { name = "aiohttp" },
     { name = "anyio" },
     { name = "coverage", extras = ["toml"] },
-    { name = "httpx" },
+    { name = "httpx", specifier = ">=0.29" },
     { name = "litestar", extras = ["jinja", "redis", "standard"] },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
@@ -3274,15 +3274,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/99349b9bc6be145146fcfc0c0de7ffe3c8bc7cb530402b2d0fa906fcc911/types_cffi-2.1.0.20261122.tar.gz", hash = "sha256:6525d3c871f6346718d90204c3bef93861b1732531ea18582015a12474a625fb", size = 18190, upload-time = "2026-11-22T09:00:53.152Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/24/3d/9d87c8b7114ac948599f9b2314cc51ce592b3a108da85852cf6453fcd3e8/types_cffi-2.1.0.20261122-py3-none-any.whl", hash = "sha256:db8c1354c9b3ebfc15f724a2c224883ead71573df244604be5ef333c4d5e6aca", size = 20538, upload-time = "2026-11-22T09:00:52.399Z" },
-]
-
-[[package]]
-name = "types-click"
-version = "7.1.8"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/00/ff/0e6a56108d45c80c61cdd4743312d0304d8192482aea4cce96c554aaa90d/types-click-7.1.8.tar.gz", hash = "sha256:b6604968be6401dc516311ca50708a0a28baa7a0cb840efd7412f0dbbff4e092", size = 10015, upload-time = "2021-11-23T12:28:01.701Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ee/ad/607454a5f991c5b3e14693a7113926758f889138371058a5f72f567fa131/types_click-7.1.8-py3-none-any.whl", hash = "sha256:8cb030a669e2e927461be9827375f83c16b8178c365852c060a34e24871e7e81", size = 12929, upload-time = "2021-11-23T12:27:59.493Z" },
 ]
 
 [[package]]

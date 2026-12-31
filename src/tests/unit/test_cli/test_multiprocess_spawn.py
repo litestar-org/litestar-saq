@@ -1,6 +1,7 @@
 """Tests for pickle-safe multiprocessing spawn argument preparation."""
 
 import io
+import sys
 from multiprocessing.reduction import ForkingPickler
 from typing import Any
 
@@ -17,8 +18,14 @@ from litestar_saq.cli import (
 )
 from litestar_saq.exceptions import ImproperConfigurationError
 
+_HAS_V2_LOGGING = hasattr(Litestar(route_handlers=[]), "logging_config")
+
 
 async def _noop(_ctx: dict[str, Any]) -> None:
+    return None
+
+
+def _noop_logging_setup() -> None:
     return None
 
 
@@ -84,6 +91,44 @@ def test_spawn_args_round_trip_through_forking_pickler() -> None:
     )
 
 
+def test_prepare_logging_config_for_spawn_handles_stdlib_dict_without_importing_v2() -> None:
+    sys.modules.pop("litestar_saq._v2", None)
+    raw_config: dict[str, Any] = {
+        "version": 1,
+        "handlers": {
+            "queue_listener": {
+                "class": "logging.handlers.QueueHandler",
+                "level": "INFO",
+                "formatter": "standard",
+                "listener": object(),
+            }
+        },
+    }
+
+    prepared = prepare_logging_config_for_spawn(raw_config)
+
+    assert "litestar_saq._v2" not in sys.modules
+    assert prepared["handlers"]["queue_listener"] == {
+        "class": "logging.StreamHandler",
+        "formatter": "standard",
+        "level": "INFO",
+    }
+    assert "listener" in raw_config["handlers"]["queue_listener"]
+    ForkingPickler.dumps(prepared)
+
+
+def test_prepare_logging_config_for_spawn_handles_callable_and_rejects_unpicklable() -> None:
+    sys.modules.pop("litestar_saq._v2", None)
+    prepared = prepare_logging_config_for_spawn(_noop_logging_setup)
+
+    assert prepared is _noop_logging_setup
+    assert "litestar_saq._v2" not in sys.modules
+
+    with pytest.raises(ImproperConfigurationError, match="cannot be pickled"):
+        prepare_logging_config_for_spawn(lambda: None)
+
+
+@pytest.mark.skipif(not _HAS_V2_LOGGING, reason="Litestar 3 removes app.logging_config")
 def test_spawn_args_are_picklable_with_default_litestar_logging_config() -> None:
     cfg = SAQConfig(
         queue_configs=[
@@ -93,7 +138,8 @@ def test_spawn_args_are_picklable_with_default_litestar_logging_config() -> None
     )
     cfg.get_queues()
     spawn_config = prepare_config_for_spawn(cfg)
-    spawn_logging_config = prepare_logging_config_for_spawn(Litestar(route_handlers=[]).logging_config)
+    app_logging = getattr(Litestar(route_handlers=[]), "logging_config")
+    spawn_logging_config = prepare_logging_config_for_spawn(app_logging)
     spawn_args = ("queue-a", spawn_config, spawn_logging_config)
 
     buf = io.BytesIO()
@@ -103,8 +149,10 @@ def test_spawn_args_are_picklable_with_default_litestar_logging_config() -> None
     assert args[2] is not None
 
 
+@pytest.mark.skipif(not _HAS_V2_LOGGING, reason="Litestar 3 removes app.logging_config")
 def test_prepare_logging_config_for_spawn_rewrites_default_queue_handler() -> None:
-    prepared = prepare_logging_config_for_spawn(Litestar(route_handlers=[]).logging_config)
+    app_logging = getattr(Litestar(route_handlers=[]), "logging_config")
+    prepared = prepare_logging_config_for_spawn(app_logging)
 
     assert prepared is not None
     handler = prepared.logging_config["handlers"]["queue_listener"]

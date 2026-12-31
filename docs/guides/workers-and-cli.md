@@ -22,8 +22,8 @@ litestar --app myapp.main:app workers run [OPTIONS]
 | --- | --- | --- |
 | `--workers INTEGER` | `1` | Number of worker processes to start (`>= 1`). |
 | `--queues TEXT` | all | Queue name to process. Pass multiple times to select a subset. |
-| `-v`, `--verbose` | off | Enable verbose logging (`app.debug = True`). |
-| `-d`, `--debug` | off | Enable debug mode (`app.debug = True`). |
+| `-v`, `--verbose` | off | Enable `DEBUG` logging on `saq` and `litestar_saq` loggers (also sets `app.debug = True` on Litestar 2). |
+| `-d`, `--debug` | off | Enable `DEBUG` logging on `saq` and `litestar_saq` loggers (also sets `app.debug = True` on Litestar 2). |
 
 Examples:
 
@@ -73,7 +73,7 @@ In `server_lifespan`, `SAQPlugin` automatically restores the previous `SIGTERM` 
 When spawning child processes under `spawn` or `forkserver` (the default on macOS, Windows, and Linux on Python 3.14+), `litestar-saq` prepares pickle-safe snapshots automatically:
 
 - **`prepare_config_for_spawn()`** deep-copies `SAQConfig` while clearing live `broker_instance` handles so each child builds fresh clients lazily from `dsn`. Queues configured with only `broker_instance` (and no `dsn`) raise `ImproperConfigurationError`.
-- **`prepare_logging_config_for_spawn()`** converts Litestar `LoggingConfig` and `StructLoggingConfig` objects into pickle-safe snapshots and replaces `QueueHandler` / `QueueListenerHandler` entries with `logging.StreamHandler` inside child processes.
+- **`prepare_logging_config_for_spawn()`** prepares `SAQConfig.logging_config` (standard-library `dictConfig` dicts, picklable callables, or objects exposing `configure()`) and, on Litestar 2, `LoggingConfig` / `StructLoggingConfig` objects into pickle-safe snapshots, replacing `QueueHandler` / `QueueListenerHandler` entries with `logging.StreamHandler` inside child processes.
 
 ## In-Process Workers
 
