@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 ### Added
 - `SAQConfig.logging_config` for configuring stdlib `dictConfig` mappings or picklable callables in standalone and spawned SAQ worker processes on Litestar 3.
@@ -14,6 +14,7 @@
 - Made `ImproperConfigurationError` subclass `litestar.exceptions.ImproperlyConfiguredException` while keeping `str(exc)` unchanged.
 - Removed `__slots__` from `SAQPlugin` for Litestar 3 `CLIPlugin` compatibility.
 - Removed module-level caching from `build_controller()` (caching on `SAQPlugin` instead) and `get_tracer()` (delegating directly to `litestar_saq.typing.trace.get_tracer`, which still returns a stub when OpenTelemetry is absent).
+- Bumped `actions/upload-pages-artifact` from `5.0.0` to `5.0.1` and `amannn/action-semantic-pull-request` from `6.1.4` to `6.1.5` in CI workflows ([#139](https://github.com/litestar-org/litestar-saq/pull/139)).
 
 ### Deprecated
 - Raising `ImproperlyConfiguredException` when `SAQConfig(enable_otel=True)` is set without `opentelemetry` installed is deprecated and will change to `MissingDependencyError` in `1.0.0`.
