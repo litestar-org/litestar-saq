@@ -479,8 +479,9 @@ async def _run_worker_with_shutdown(worker: "Worker") -> None:
 
     try:
         await worker.queue.connect()
-        worker.start_heartbeat_manager(loop=loop)
-        started_heartbeat = True
+        if hasattr(worker, "start_heartbeat_manager"):
+            worker.start_heartbeat_manager(loop=loop)
+            started_heartbeat = True
         worker_task = asyncio.create_task(worker.start())
         shutdown_task = asyncio.create_task(shutdown_event.wait())
 
@@ -503,6 +504,9 @@ async def _run_worker_with_shutdown(worker: "Worker") -> None:
                 await task
     finally:
         if started_heartbeat:
-            await worker.astop_heartbeat_manager()
+            if hasattr(worker, "astop_heartbeat_manager"):
+                await worker.astop_heartbeat_manager()
+            elif hasattr(worker, "stop_heartbeat_manager"):
+                worker.stop_heartbeat_manager()
         await worker.queue.disconnect()
         cleanup_handlers()

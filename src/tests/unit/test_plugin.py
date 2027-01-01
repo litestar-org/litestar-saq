@@ -1,5 +1,7 @@
 """Tests for ``SAQPlugin`` lifecycle, OTEL auto-detection, and configuration wiring."""
 
+import inspect
+import logging
 import signal
 from typing import Any, get_type_hints
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -209,25 +211,61 @@ def test_on_app_init_preserves_user_dependency_override() -> None:
         assert resp.json() == {"value": "custom"}
 
 
-def test_app_lifespan_connects_and_disconnects_only_owned_queues(monkeypatch: pytest.MonkeyPatch) -> None:
-    owned_queue = MagicMock()
-    owned_queue.name = "owned"
-    owned_queue.connect = AsyncMock()
-    owned_queue.disconnect = AsyncMock()
+def test_app_lifespan_connects_lazily_and_resets_only_owned_queues(monkeypatch: pytest.MonkeyPatch) -> None:
+    built_queues: list[MagicMock] = []
+
+    def fake_build_queue(self: QueueConfig, **_kwargs: Any) -> Any:
+        q = MagicMock()
+        q.name = self.name
+        q.connect = AsyncMock()
+        q.disconnect = AsyncMock()
+        self.broker_instance = object()
+        built_queues.append(q)
+        return q
+
+    qc_owned = QueueConfig(dsn="redis://localhost:6379/0", name="owned")
+    monkeypatch.setattr(QueueConfig, "build_queue", fake_build_queue)
+
+    @get("/noop")
+    async def noop_route() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @get("/use-queues")
+    async def use_queues_route(task_queues: NamedDependency[TaskQueues]) -> dict[str, str]:
+        return {"queue": task_queues.get("owned").name}
+
+    owned_plugin = SAQPlugin(SAQConfig(queue_configs=[qc_owned]))
+    app = Litestar(route_handlers=[noop_route, use_queues_route], plugins=[owned_plugin])
+
+    with TestClient(app) as client:
+        assert client.get("/noop").status_code == 200
+        assert len(built_queues) == 1
+        built_queues[0].connect.assert_not_awaited()
+    built_queues[0].disconnect.assert_not_awaited()
+
+    with TestClient(app) as client:
+        assert client.get("/use-queues").json() == {"queue": "owned"}
+        assert client.get("/use-queues").json() == {"queue": "owned"}
+        built_queues[0].connect.assert_awaited_once()
+        built_queues[0].disconnect.assert_not_awaited()
+    built_queues[0].disconnect.assert_awaited_once()
+    assert owned_plugin.config.queue_instances is None
+    assert qc_owned.broker_instance is None
+
+    with TestClient(app) as client:
+        assert client.get("/use-queues").json() == {"queue": "owned"}
+        assert len(built_queues) == 2
+        built_queues[1].connect.assert_awaited_once()
+    built_queues[1].disconnect.assert_awaited_once()
 
     user_queue = MagicMock()
     user_queue.name = "external"
     user_queue.connect = AsyncMock()
     user_queue.disconnect = AsyncMock()
 
-    qc_owned = QueueConfig(dsn="redis://localhost:6379/0", name="owned")
-    monkeypatch.setattr(QueueConfig, "build_queue", lambda self, **_kwargs: owned_queue)
-
-    owned_plugin = SAQPlugin(SAQConfig(queue_configs=[qc_owned]))
-    with TestClient(Litestar(plugins=[owned_plugin])):
-        owned_queue.connect.assert_awaited_once()
-        owned_queue.disconnect.assert_not_awaited()
-    owned_queue.disconnect.assert_awaited_once()
+    @get("/external-queues")
+    async def external_route(task_queues: NamedDependency[TaskQueues]) -> dict[str, str]:
+        return {"queue": task_queues.get("external").name}
 
     external_plugin = SAQPlugin(
         SAQConfig(
@@ -235,9 +273,36 @@ def test_app_lifespan_connects_and_disconnects_only_owned_queues(monkeypatch: py
             queue_instances={"external": user_queue},
         )
     )
-    with TestClient(Litestar(plugins=[external_plugin])):
+    with TestClient(Litestar(route_handlers=[external_route], plugins=[external_plugin])) as client:
+        assert client.get("/external-queues").json() == {"queue": "external"}
         user_queue.connect.assert_awaited_once()
     user_queue.disconnect.assert_not_awaited()
+    assert external_plugin.config.queue_instances == {"external": user_queue}
+
+
+@pytest.mark.parametrize("dsn", ["redis://127.0.0.1:1/0", "postgresql://user:pass@127.0.0.1:1/db"])
+def test_unused_dsn_queue_does_not_connect_or_error_in_testclient(dsn: str, caplog: pytest.LogCaptureFixture) -> None:
+    @get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    litestar_kwargs: dict[str, Any] = {}
+    if "logging_config" in inspect.signature(Litestar.__init__).parameters:
+        litestar_kwargs["logging_config"] = None
+
+    app = Litestar(
+        route_handlers=[health],
+        plugins=[SAQPlugin(SAQConfig(queue_configs=[QueueConfig(dsn=dsn, name="default")]))],
+        **litestar_kwargs,
+    )
+
+    with caplog.at_level(logging.ERROR, logger="litestar_saq.plugin"):
+        with TestClient(app) as client:
+            assert client.get("/health").status_code == 200
+        with TestClient(app) as client:
+            assert client.get("/health").status_code == 200
+
+    assert not caplog.records
 
 
 @pytest.mark.skipif(getattr(litestar.di, "TypeDependency", None) is None, reason="TypeDependency requires Litestar 3")

@@ -1,25 +1,31 @@
 """Litestar 2 and 3 feature-detection compatibility helpers."""
 
 import importlib
+import inspect
 import re
 import sys
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import litestar.di
+from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
 from litestar_saq.exceptions import MissingDependencyError
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from click import Group
-    from litestar import Litestar
+    from litestar import Litestar, Router
     from litestar.config.app import AppConfig
 
     from litestar_saq.config import SAQConfig
 
 __all__ = (
+    "TYPE_DEPENDENCY",
     "build_provider",
     "configure_v2_logging",
+    "create_static_assets_router",
     "enable_app_debug",
     "get_app_logging_config",
     "get_console",
@@ -33,6 +39,10 @@ __all__ = (
     "resolve_worker_logging_config",
 )
 
+TYPE_DEPENDENCY: Final[Any] = getattr(litestar.di, "TypeDependency", None)
+_STATIC_ROUTER_PARAMS: Final[frozenset[str]] = frozenset(
+    inspect.signature(cast("Callable[..., Any]", create_static_files_router)).parameters
+)
 _RICH_TAG_RE = re.compile(r"\[(?:/|/?[a-zA-Z][a-zA-Z0-9_ ]*)\]")
 
 
@@ -170,18 +180,31 @@ def import_litestar_group() -> "type[Group]":
     return LitestarGroup
 
 
-def get_console() -> Any:
-    """Return Litestar's CLI ``console`` or a plain stderr fallback when ``rich`` is unavailable."""
-    try:
-        litestar_cli = importlib.import_module("litestar.cli")
+def create_static_assets_router(
+    path: str, directory: "Path", *, name: str, opt: dict[str, Any] | None = None
+) -> "Router":
+    """Create a static files router with schema exclusion and safe symlink handling."""
+    kwargs: dict[str, Any] = {
+        "directories": [directory],
+        "path": path,
+        "name": name,
+        "html_mode": False,
+        "include_in_schema": False,
+    }
+    if opt is not None:
+        kwargs["opt"] = opt
+    if "allow_symlinks_outside_directory" in _STATIC_ROUTER_PARAMS:
+        kwargs["allow_symlinks_outside_directory"] = False
+    return create_static_files_router(**kwargs)
 
-        public_console = getattr(litestar_cli, "console", None)
-        if public_console is not None:
-            return public_console
-        from litestar.cli._utils import console
+
+def get_console() -> Any:
+    """Return Rich's shared CLI console, or a plain stderr fallback when ``rich`` is unavailable."""
+    try:
+        from rich import get_console as rich_get_console
     except ImportError:
         return _PlainConsole()
-    return console
+    return rich_get_console()
 
 
 def is_plain_console(console: Any) -> bool:

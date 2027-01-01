@@ -92,6 +92,7 @@ jobs:
           uv venv --python 3.12 /tmp/litestar-saq-smoke
           wheels=(dist/*.whl)
           uv pip install --python /tmp/litestar-saq-smoke/bin/python "${wheels[0]}"
+          uv pip uninstall --python /tmp/litestar-saq-smoke/bin/python click rich rich-click
           cd /tmp
           /tmp/litestar-saq-smoke/bin/python -I - <<'PY'
           import sys
@@ -116,7 +117,7 @@ jobs:
               if any(req.startswith(forbidden) for req in unconditional_reqs):
                   raise RuntimeError(f"Unexpected unconditional requirement in wheel metadata: {forbidden}")
 
-          for optional_pkg in ("uvicorn", "opentelemetry", "redis", "psycopg", "aiohttp"):
+          for optional_pkg in ("click", "rich", "rich_click", "uvicorn", "opentelemetry", "redis", "psycopg", "aiohttp"):
               if find_spec(optional_pkg) is not None:
                   raise RuntimeError(f"Unexpected optional dependency in bare install: {optional_pkg}")
 
@@ -132,14 +133,13 @@ jobs:
           with tracer.start_as_current_span("smoke"):
               pass
 
-          if find_spec("click") is None:
-              try:
-                  build_cli_app()
-              except MissingDependencyError as exc:
-                  if "litestar-saq[cli]" not in str(exc):
-                      raise RuntimeError(f"Unexpected MissingDependencyError message: {exc}") from exc
-              else:
-                  raise RuntimeError("build_cli_app() should fail when click is not installed")
+          try:
+              build_cli_app()
+          except MissingDependencyError as exc:
+              if "litestar-saq[cli]" not in str(exc):
+                  raise RuntimeError(f"Unexpected MissingDependencyError message: {exc}") from exc
+          else:
+              raise RuntimeError("build_cli_app() should fail when click is not installed")
 
           if "litestar_saq._v2" in sys.modules:
               raise RuntimeError("litestar_saq._v2 should not be imported on bare app init")
@@ -171,6 +171,7 @@ jobs:
           uv venv --python 3.12 /tmp/litestar-saq-smoke-v3
           wheels=(dist/*.whl)
           uv pip install --python /tmp/litestar-saq-smoke-v3/bin/python \
+            --prerelease=if-necessary \
             "${wheels[0]}" \
             "litestar @ git+https://github.com/litestar-org/litestar.git@main" \
             "anyio>=4.10"
@@ -219,7 +220,9 @@ jobs:
         run: |
           uv sync --all-extras --dev --python 3.12
           uv pip install --python .venv/bin/python \
+            --prerelease=if-necessary \
             "litestar[cli,jinja,redis,standard,testing] @ git+https://github.com/litestar-org/litestar.git@main" \
+            "httpx<1" \
             "anyio>=4.10"
 
       - name: Run unit tests against litestar@main

@@ -191,9 +191,13 @@ def test_is_instance_of_logs_debug_on_import_error_and_propagates_unexpected(
         QueueConfig._is_instance_of(object(), "broken_mod", "Client")
 
 
-def test_signature_namespace_includes_named_dependency() -> None:
+def test_signature_namespace_includes_named_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = SAQConfig()
     assert cfg.signature_namespace["NamedDependency"] is NamedDependency
+
+    sentinel = object()
+    monkeypatch.setattr("litestar_saq.config.TYPE_DEPENDENCY", sentinel)
+    assert cfg.signature_namespace["TypeDependency"] is sentinel
 
 
 def test_postgres_queue_options_excludes_deprecated_lock_options() -> None:
@@ -224,7 +228,12 @@ async def test_provide_queues_disconnects_owned_queues_on_exit(monkeypatch: pyte
     queue.disconnect = AsyncMock()
 
     qc = QueueConfig(dsn="redis://localhost:6379/0", name="owned")
-    monkeypatch.setattr(QueueConfig, "build_queue", lambda self, **_kwargs: queue)
+
+    def fake_build_queue(self: QueueConfig, **_kwargs: Any) -> Any:
+        self.broker_instance = object()
+        return queue
+
+    monkeypatch.setattr(QueueConfig, "build_queue", fake_build_queue)
     cfg = SAQConfig(queue_configs=[qc])
 
     gen = cfg.provide_queues()
@@ -236,6 +245,8 @@ async def test_provide_queues_disconnects_owned_queues_on_exit(monkeypatch: pyte
     with pytest.raises(StopAsyncIteration):
         await anext(gen)
     queue.disconnect.assert_awaited_once()
+    assert cfg.queue_instances is None
+    assert qc.broker_instance is None
 
 
 def test_filter_delete_queues_prunes_configs_and_instances() -> None:

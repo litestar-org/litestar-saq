@@ -2,6 +2,7 @@
 
 import sys
 import types
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -9,9 +10,11 @@ import litestar.di
 import pytest
 from litestar.exceptions import ImproperlyConfiguredException
 
+import litestar_saq._compat as compat_module
 from litestar_saq._compat import (
     _PlainConsole,
     build_provider,
+    create_static_assets_router,
     enable_app_debug,
     get_app_logging_config,
     get_console,
@@ -152,11 +155,32 @@ def test_plain_console_strips_rich_markup_to_stderr(capsys: pytest.CaptureFixtur
     assert "Enabled workers [1, 2]" in captured.err
 
 
-def test_get_console_falls_back_to_plain_console_when_cli_unavailable() -> None:
-    with patch.dict(sys.modules, {"litestar.cli": None, "litestar.cli._utils": None}):
+def test_get_console_falls_back_to_plain_console_when_rich_unavailable() -> None:
+    with patch.dict(sys.modules, {"rich": None}):
         console = get_console()
 
     assert isinstance(console, _PlainConsole)
+
+
+def test_create_static_assets_router_handles_symlink_flag(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_create(**kwargs: Any) -> object:
+        captured.clear()
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(compat_module, "create_static_files_router", fake_create)
+    monkeypatch.setattr(compat_module, "_STATIC_ROUTER_PARAMS", frozenset({"allow_symlinks_outside_directory"}))
+    create_static_assets_router("/saq/static", tmp_path, name="saq", opt={"exclude_from_auth": True})
+    assert captured["allow_symlinks_outside_directory"] is False
+    assert captured["include_in_schema"] is False
+    assert captured["opt"] == {"exclude_from_auth": True}
+
+    monkeypatch.setattr(compat_module, "_STATIC_ROUTER_PARAMS", frozenset({"resolve_symlinks"}))
+    create_static_assets_router("/saq/static", tmp_path, name="saq")
+    assert "allow_symlinks_outside_directory" not in captured
+    assert captured["include_in_schema"] is False
 
 
 def test_import_litestar_group_prefers_public_cli_export() -> None:

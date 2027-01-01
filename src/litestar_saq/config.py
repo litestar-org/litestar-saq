@@ -16,6 +16,7 @@ from litestar.utils.module_loader import import_string, module_to_os_path
 from saq.queue.base import Queue
 from saq.types import Context, DumpType, Function, LoadType, PartialTimersDict, QueueInfo, ReceivesContext, WorkerInfo
 
+from litestar_saq._compat import TYPE_DEPENDENCY
 from litestar_saq.base import CronJob, Job, JsonDict, Worker
 from litestar_saq.exceptions import MissingDependencyError
 from litestar_saq.typing import OPENTELEMETRY_INSTALLED
@@ -167,7 +168,7 @@ class SAQConfig:
     @property
     def signature_namespace(self) -> dict[str, Any]:
         """Return forward-reference symbols registered with Litestar's signature namespace."""
-        return {
+        namespace: dict[str, Any] = {
             "Queue": Queue,
             "Worker": Worker,
             "QueueInfo": QueueInfo,
@@ -176,12 +177,24 @@ class SAQConfig:
             "TaskQueues": TaskQueues,
             "NamedDependency": NamedDependency,
         }
+        if TYPE_DEPENDENCY is not None:
+            namespace["TypeDependency"] = TYPE_DEPENDENCY
+        return namespace
 
     def owned_queue_names(self) -> set[str]:
         """Return queue names whose broker lifecycle is owned by ``litestar-saq``."""
         if self._user_provided_instances:
             return set()
         return {qc.name for qc in self.queue_configs if qc.owns_broker}
+
+    def reset_owned_queues(self) -> None:
+        """Clear cached owned queue and broker instances after disconnect."""
+        if self._user_provided_instances:
+            return
+        for queue_config in self.queue_configs:
+            if queue_config.owns_broker:
+                queue_config.broker_instance = None
+        self.queue_instances = None
 
     def should_enable_otel(self, app: "Litestar | None" = None, *, plugins: Iterable[object] | None = None) -> bool:
         """Determine whether OpenTelemetry instrumentation should be enabled.
@@ -236,6 +249,8 @@ class SAQConfig:
                     await queue.disconnect()
                 except Exception:
                     logger.exception("Error disconnecting SAQ queue %s", queue.name)
+            if connected_owned:
+                self.reset_owned_queues()
 
     def filter_delete_queues(self, queues: list[str]) -> None:
         """Retain only queue configs and instances whose names are in ``queues``."""

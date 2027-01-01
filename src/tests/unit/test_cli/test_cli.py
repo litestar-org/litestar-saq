@@ -245,6 +245,28 @@ def test_signal_handlers_and_heartbeat_lifecycle_in_run_saq_worker(monkeypatch: 
             loop.close()
 
 
+def test_run_saq_worker_tolerates_plain_worker_without_heartbeat_methods() -> None:
+    class PlainWorker:
+        separate_process = True
+
+        def __init__(self) -> None:
+            self.queue = MagicMock()
+            self.queue.connect = AsyncMock()
+            self.queue.disconnect = AsyncMock()
+            self.start = AsyncMock()
+            self.stop = AsyncMock()
+
+        def configure_structlog_context(self) -> None:
+            return None
+
+    worker = PlainWorker()
+    run_saq_worker(worker, None)  # type: ignore[arg-type]
+
+    worker.queue.connect.assert_awaited_once()
+    worker.start.assert_awaited_once()
+    worker.queue.disconnect.assert_awaited_once()
+
+
 @pytest.mark.parametrize(
     ("workers", "expected"),
     [
