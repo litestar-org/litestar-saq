@@ -14,16 +14,17 @@ from typing import TYPE_CHECKING, Any, cast
 
 from litestar_saq._compat import (
     configure_v2_logging,
+    create_console,
     enable_app_debug,
-    get_console,
-    import_litestar_group,
-    is_plain_console,
     is_v2_logging_config,
     is_v2_spawn_logging_config,
+    load_click_primitives,
+    load_litestar_cli_primitives,
+    load_table_cls,
     prepare_v2_logging_config,
     resolve_worker_logging_config,
 )
-from litestar_saq.exceptions import ImproperConfigurationError, MissingDependencyError
+from litestar_saq.exceptions import ImproperConfigurationError
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -78,32 +79,32 @@ def get_max_shutdown_timeout(workers: "Collection[Worker]") -> float:
 
 def build_cli_app() -> "Group":
     """Build the ``litestar workers`` Click command group."""
-    try:
-        from click import IntRange, group, option
-    except ImportError as exc:
-        raise MissingDependencyError(package="click", extra="cli") from exc
+    click_primitives = load_click_primitives()
+    litestar_cli = load_litestar_cli_primitives()
+    console = create_console()
 
-    litestar_group = import_litestar_group()
-    console = get_console()
-
-    @group(cls=litestar_group, name="workers", no_args_is_help=True)
+    @click_primitives.group(cls=litestar_cli.group, name="workers", no_args_is_help=True)
     def background_worker_group() -> None:
         """Manage background task workers."""
 
     @background_worker_group.command(name="run", help="Run background worker processes.")
-    @option(
+    @click_primitives.option(
         "--workers",
         help="The number of worker processes to start.",
-        type=IntRange(min=1),
+        type=click_primitives.int_range(min=1),
         default=1,
         required=False,
         show_default=True,
     )
-    @option(
+    @click_primitives.option(
         "--queues", help="List of queue names to process.", type=str, multiple=True, required=False, show_default=False
     )
-    @option("-v", "--verbose", help="Enable verbose logging.", is_flag=True, default=None, type=bool, required=False)
-    @option("-d", "--debug", help="Enable debugging.", is_flag=True, default=None, type=bool, required=False)
+    @click_primitives.option(
+        "-v", "--verbose", help="Enable verbose logging.", is_flag=True, default=None, type=bool, required=False
+    )
+    @click_primitives.option(
+        "-d", "--debug", help="Enable debugging.", is_flag=True, default=None, type=bool, required=False
+    )
     def run_worker(  # pyright: ignore[reportUnusedFunction]
         app: "Litestar", workers: int, queues: tuple[str, ...] | None, verbose: bool | None, debug: bool | None
     ) -> None:
@@ -112,8 +113,12 @@ def build_cli_app() -> "Group":
         _execute_run_worker(app, workers=workers, queues=queues, verbose=verbose, debug=debug)
 
     @background_worker_group.command(name="status", help="Check the status of currently configured workers and queues.")
-    @option("-v", "--verbose", help="Enable verbose logging.", is_flag=True, default=None, type=bool, required=False)
-    @option("-d", "--debug", help="Enable debugging.", is_flag=True, default=None, type=bool, required=False)
+    @click_primitives.option(
+        "-v", "--verbose", help="Enable verbose logging.", is_flag=True, default=None, type=bool, required=False
+    )
+    @click_primitives.option(
+        "-d", "--debug", help="Enable debugging.", is_flag=True, default=None, type=bool, required=False
+    )
     def worker_status(  # pyright: ignore[reportUnusedFunction]
         app: "Litestar", verbose: bool | None, debug: bool | None
     ) -> None:
@@ -153,30 +158,15 @@ def show_saq_info(app: "Litestar", workers: int, plugin: "SAQPlugin") -> None:  
     """Display SAQ version, debug mode, process count, and configured queue count."""
     from saq import __version__ as saq_version
 
-    console = get_console()
-    rows = (
-        ("SAQ version", saq_version),
-        ("Debug mode", _format_is_enabled(app.debug)),
-        ("Number of Processes", str(workers)),
-        ("Queues", str(len(plugin.config.queue_configs))),
-    )
-    if is_plain_console(console):
-        for title, value in rows:
-            console.print(f"{title}: {value}")
-        return
-
-    try:
-        from rich.table import Table
-    except ImportError:
-        for title, value in rows:
-            console.print(f"{title}: {value}")
-        return
-
-    table = Table(show_header=False)
+    console = create_console()
+    table_cls = load_table_cls()
+    table = table_cls(show_header=False)
     table.add_column("title", style="cyan")
     table.add_column("value", style="bright_blue")
-    for title, value in rows:
-        table.add_row(title, value)
+    table.add_row("SAQ version", saq_version)
+    table.add_row("Debug mode", _format_is_enabled(app.debug))
+    table.add_row("Number of Processes", str(workers))
+    table.add_row("Queues", str(len(plugin.config.queue_configs)))
     console.print(table)
 
 

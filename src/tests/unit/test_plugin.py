@@ -17,7 +17,7 @@ from litestar.plugins import CLIPlugin, InitPlugin
 from litestar.testing import TestClient
 
 from litestar_saq import QueueConfig, SAQConfig, SAQPlugin, TaskQueues
-from litestar_saq._compat import build_provider, import_litestar_group
+from litestar_saq._compat import build_provider, load_litestar_cli_primitives
 
 
 async def _dummy_task(_ctx: dict[str, Any]) -> None:
@@ -25,7 +25,7 @@ async def _dummy_task(_ctx: dict[str, Any]) -> None:
 
 
 def test_on_cli_init_registers_workers_command() -> None:
-    cli_group = Mock(spec=import_litestar_group())
+    cli_group = Mock(spec=load_litestar_cli_primitives().group)
     plugin = SAQPlugin(SAQConfig())
 
     plugin.on_cli_init(cli_group)
@@ -170,7 +170,7 @@ def test_server_lifespan_disabled_skips_cli_imports(monkeypatch: pytest.MonkeyPa
     plugin = SAQPlugin(SAQConfig(use_server_lifespan=False))
     app = Litestar(plugins=[plugin])
     monkeypatch.setattr(
-        "litestar_saq.plugin.get_console", Mock(side_effect=AssertionError("should not load console when disabled"))
+        "litestar_saq.plugin.create_console", Mock(side_effect=AssertionError("should not load console when disabled"))
     )
 
     with plugin.server_lifespan(app):

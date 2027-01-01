@@ -12,7 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from litestar_saq import SAQConfig, SAQPlugin
-from litestar_saq._compat import _PlainConsole
+from litestar_saq._compat import FallbackTable, PlainConsole
 from litestar_saq.cli import (
     build_cli_app,
     get_max_shutdown_timeout,
@@ -124,23 +124,30 @@ def test_run_worker_unknown_queue_raises_configuration_error(
 
 
 def test_build_cli_app_without_click_raises_missing_dependency_error() -> None:
-    with patch.dict(sys.modules, {"click": None}), pytest.raises(MissingDependencyError, match="litestar-saq\\[cli\\]"):
+    with (
+        patch.dict(sys.modules, {"rich_click": None, "click": None}),
+        pytest.raises(MissingDependencyError, match="litestar-saq\\[cli\\]"),
+    ):
         build_cli_app()
 
 
 def test_show_saq_info_falls_back_to_plain_text_without_rich(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr("litestar_saq.cli.get_console", _PlainConsole)
+    monkeypatch.setattr("litestar_saq.cli.create_console", PlainConsole)
+    monkeypatch.setattr("litestar_saq.cli.load_table_cls", lambda: FallbackTable)
     fake_app = types.SimpleNamespace(debug=True)
     plugin = SAQPlugin(SAQConfig())
 
     show_saq_info(fake_app, 2, plugin)  # type: ignore[arg-type]
 
-    err = capsys.readouterr().err
-    assert "SAQ version:" in err
-    assert "Debug mode: Enabled" in err
-    assert "Number of Processes: 2" in err
+    out = capsys.readouterr().out
+    assert "SAQ version" in out
+    assert "Debug mode" in out
+    assert "Enabled" in out
+    assert "[green]" not in out
+    assert "Number of Processes" in out
+    assert "2" in out
 
 
 def test_terminate_worker_processes_graceful_shutdown() -> None:

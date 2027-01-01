@@ -11,7 +11,7 @@
 ### Changed
 - Managed worker startup/shutdown and owned (`dsn`-created) queue teardown inside `SAQPlugin._app_lifespan`, connecting queues lazily on first DI resolution and resetting owned queue state on shutdown so repeated app lifespans build fresh pools cleanly.
 - Preserved user dependency and signature namespace overrides in `SAQPlugin.on_app_init()` via `setdefault`, and added `TypeDependency` to `SAQConfig.signature_namespace` when available on Litestar 3.
-- Routed SAQ static UI assets through `create_static_assets_router` with explicit `allow_symlinks_outside_directory=False` on Litestar 3, and switched CLI console resolution to `rich.get_console()` with a plain stderr fallback.
+- Routed SAQ static UI assets through `create_static_assets_router` with explicit `allow_symlinks_outside_directory=False` on Litestar 3, and added progressive CLI compatibility preferring `rich-click` and `rich` when installed while falling back to plain `click`, `PlainConsole`, and `FallbackTable`.
 - Made `ImproperConfigurationError` subclass `litestar.exceptions.ImproperlyConfiguredException` while keeping `str(exc)` unchanged.
 - Removed `__slots__` from `SAQPlugin` for Litestar 3 `CLIPlugin` compatibility.
 - Removed module-level caching from `build_controller()` (caching on `SAQPlugin` instead) and `get_tracer()` (delegating directly to `litestar_saq.typing.trace.get_tracer`, which still returns a stub when OpenTelemetry is absent).

@@ -13,8 +13,8 @@ from litestar.plugins import CLIPlugin, InitPlugin
 
 from litestar_saq._compat import (
     build_provider,
+    create_console,
     create_static_assets_router,
-    get_console,
     register_type_provider,
     resolve_outer_scope,
     resolve_worker_logging_config,
@@ -185,7 +185,7 @@ class SAQPlugin(InitPlugin, CLIPlugin):
             run_worker_in_child,
         )
 
-        console = get_console()
+        console = create_console()
         console.rule("[yellow]Starting SAQ Workers[/]", align="left")
         self._processes = []
         self._shutdown_timeout = self._get_shutdown_timeout()
