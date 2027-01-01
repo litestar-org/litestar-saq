@@ -8,12 +8,14 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
+from litestar.datastructures import State
 from litestar.di import NamedDependency
 from litestar.exceptions import ImproperlyConfiguredException
 from saq.queue.http import HttpQueue
 
 import litestar_saq.exceptions
-from litestar_saq import HttpQueueOptions, PostgresQueueOptions, QueueConfig, SAQConfig, startup_logger
+from litestar_saq import HttpQueueOptions, PostgresQueueOptions, QueueConfig, SAQConfig, TaskQueues, startup_logger
+from litestar_saq.config import serializer
 from litestar_saq.exceptions import MissingDependencyError
 
 
@@ -262,3 +264,47 @@ def test_filter_delete_queues_prunes_configs_and_instances() -> None:
     assert [qc.name for qc in cfg.queue_configs] == ["beta"]
     assert cfg.queue_instances is not None
     assert list(cfg.queue_instances) == ["beta"]
+
+
+def test_postgres_broker_instance_pool_sizes_mirror_into_broker_options() -> None:
+    qc = QueueConfig(
+        dsn="postgresql://user:pass@localhost:5432/db",
+        broker_instance_options={"min_size": 2, "max_size": 8},
+        broker_options={"max_size": 12},
+    )
+
+    assert qc._broker_options["min_size"] == 2
+    assert qc._broker_options["max_size"] == 12
+    assert qc._broker_options["manage_pool_lifecycle"] is True
+
+
+def test_http_queue_defaults_json_serialize_to_serializer() -> None:
+    qc_default = QueueConfig(dsn="http://localhost:8080")
+    queue_default = qc_default.build_queue(dump=serializer, load=lambda raw: raw)
+    assert isinstance(queue_default, HttpQueue)
+    assert queue_default.session_kwargs["json_serialize"] is serializer
+
+    def custom_dumps(value: Any) -> str:
+        return str(value)
+
+    qc_custom = QueueConfig(dsn="http://localhost:8080", broker_instance_options={"json_serialize": custom_dumps})
+    queue_custom = qc_custom.build_queue(dump=serializer, load=lambda raw: raw)
+    assert isinstance(queue_custom, HttpQueue)
+    assert queue_custom.session_kwargs["json_serialize"] is custom_dumps
+
+    async def custom_session() -> Any:
+        return object()
+
+    qc_callback = QueueConfig(dsn="http://localhost:8080", broker_options={"session_callback": custom_session})
+    queue_callback = qc_callback.build_queue(dump=serializer, load=lambda raw: raw)
+    assert isinstance(queue_callback, HttpQueue)
+    assert "json_serialize" not in queue_callback.session_kwargs
+
+
+def test_get_queues_prefers_state_registry() -> None:
+    cfg = SAQConfig(queues_state_key="custom_saq")
+    from_state = TaskQueues(queues={})
+    state = State({"custom_saq": from_state})
+
+    assert cfg.get_queues(state=state) is from_state
+    assert cfg.get_queues(state=State({"custom_saq": "not-a-registry"})) is not from_state

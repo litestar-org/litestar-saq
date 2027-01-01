@@ -9,6 +9,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
+from litestar.datastructures import State
 from litestar.di import NamedDependency
 from litestar.exceptions import ImproperlyConfiguredException
 from litestar.serialization import decode_json, encode_json
@@ -159,6 +160,8 @@ class SAQConfig:
     picklable zero-argument callable, or an object exposing ``configure()``.
     When ``None``, falls back to ``app.logging_config`` on Litestar 2.
     """
+    queues_state_key: str = field(default="task_queues")
+    """Key under ``app.state`` where ``SAQPlugin`` stores the active ``TaskQueues`` registry."""
 
     _user_provided_instances: bool = field(default=False, init=False, repr=False, compare=False)
 
@@ -252,8 +255,16 @@ class SAQConfig:
                 if queue_name not in allowed:
                     del self.queue_instances[queue_name]
 
-    def get_queues(self) -> TaskQueues:
-        """Build (once) and return the configured ``TaskQueues``."""
+    def get_queues(self, state: State | None = None) -> TaskQueues:
+        """Build (once) and return the configured ``TaskQueues``.
+
+        When ``state`` contains a ``TaskQueues`` instance under
+        ``queues_state_key``, return it directly.
+        """
+        if state is not None and self.queues_state_key in state:
+            cached = state[self.queues_state_key]
+            if isinstance(cached, TaskQueues):
+                return cached
         if self.queue_instances is not None:
             return TaskQueues(queues=self.queue_instances)
 
@@ -406,8 +417,12 @@ class QueueConfig:
     @property
     def _broker_options(self) -> dict[str, Any]:
         options: dict[str, Any] = dict(self.broker_options)
-        if self.dsn is not None and self.broker_type == "postgres" and "manage_pool_lifecycle" not in options:
-            options["manage_pool_lifecycle"] = True
+        if self.broker_type == "postgres":
+            if self.dsn is not None and "manage_pool_lifecycle" not in options:
+                options["manage_pool_lifecycle"] = True
+            for size_key in ("min_size", "max_size"):
+                if size_key not in options and size_key in self.broker_instance_options:
+                    options[size_key] = self.broker_instance_options[size_key]
         return options
 
     def get_broker(self) -> Any:
@@ -452,6 +467,12 @@ class QueueConfig:
                 raise MissingDependencyError(package="aiohttp", extra="http") from exc
 
             http_options: dict[str, Any] = {**self.broker_instance_options, **self.broker_options}
+            if (
+                "session_callback" not in http_options
+                and "json_serialize" not in http_options
+                and "json_serialize_bytes" not in http_options
+            ):
+                http_options["json_serialize"] = serializer
             self.broker_instance = HttpQueue(self.dsn, name=self.name, **http_options)
             self._broker_type = "http"
             self._queue_class = HttpQueue

@@ -250,19 +250,20 @@ class HeartbeatManager:
             """
         ).format(jobs_table=queue.jobs_table)
 
+        params = [{"job": queue.serialize(job), "key": job.key, "scheduled": job.scheduled} for job in jobs]
         try:
-            async with queue.pool.connection() as conn, conn.transaction():
-                for job in jobs:
-                    await conn.execute(
-                        statement, {"job": queue.serialize(job), "key": job.key, "scheduled": job.scheduled}
-                    )
+            async with queue.pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+                await cur.executemany(statement, params)
         except Exception:
-            logger.warning("PostgreSQL transaction failed, falling back to sequential updates", exc_info=True)
+            logger.warning("PostgreSQL transaction failed, falling back to concurrent updates", exc_info=True)
             await self._batch_update_fallback(jobs)
 
     async def _batch_update_fallback(self, jobs: list["Job"]) -> None:
-        for job in jobs:
-            try:
-                await job.update()
-            except Exception:
-                logger.warning("Failed to update job %s", job.id, exc_info=True)
+        await asyncio.gather(*(self._update_job(job) for job in jobs))
+
+    @staticmethod
+    async def _update_job(job: "Job") -> None:
+        try:
+            await job.update()
+        except Exception:
+            logger.warning("Failed to update job %s", job.id, exc_info=True)

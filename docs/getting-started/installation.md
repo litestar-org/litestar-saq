@@ -42,7 +42,7 @@ Install `litestar-saq` directly if you already manage your broker driver depende
 | --- | --- | --- |
 | `cli` | `click` | Worker CLI commands (prefers `rich-click` and `rich` when installed, falling back to plain `click` and plain stdout; pair with `litestar[cli]` on Litestar 3) |
 | `redis` | `redis>=4.2,<8.0` | Redis queue backend (`redis://`, `rediss://`, `redis+unix://`); capped at `<8.0` to match `saq>=0.26.5` |
-| `hiredis` | `hiredis` | Faster C response parser for Redis |
+| `hiredis` | `redis[hiredis]>=4.2,<8.0` | Redis queue backend with faster C response parser |
 | `psycopg` | `psycopg[pool,binary]>=3.2.0` | PostgreSQL queue backend (`postgresql://`, `postgres://`) |
 | `http` | `aiohttp` | HTTP queue backend (`http://`, `https://`) |
 | `otel` | `opentelemetry-api`, `opentelemetry-sdk` | Distributed tracing spans and context propagation |

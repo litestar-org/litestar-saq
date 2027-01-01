@@ -7,7 +7,7 @@ import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Final, Protocol, TypeVar, cast
 
 import litestar.di
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
@@ -321,12 +321,26 @@ def register_type_provider(
     *,
     scope: str,
     sync_to_thread: bool | None = None,
+    named_key: str | None = None,
 ) -> None:
-    """Register a type-keyed dependency provider when Litestar supports ``TypeDependency``."""
-    if getattr(litestar.di, "Provider", None) is None or getattr(litestar.di, "TypeDependency", None) is None:
+    """Register a type-keyed dependency provider when Litestar supports ``TypeDependency``.
+
+    When ``named_key`` is supplied and ``litestar.di.Dependency`` is available,
+    the typed provider delegates to the named dependency so user overrides of
+    the named key also apply to ``TypeDependency`` injections.
+    """
+    provider_cls = getattr(litestar.di, "Provider", None)
+    if provider_cls is None or getattr(litestar.di, "TypeDependency", None) is None:
         return
     dependencies: Any = app_config.dependencies
-    dependencies.setdefault(dep_type, build_provider(fn, key=dep_type, scope=scope, sync_to_thread=sync_to_thread))
+    dependency_fn = getattr(litestar.di, "Dependency", None)
+    if named_key is not None and dependency_fn is not None:
+        provider = _build_type_alias_provider(
+            provider_cls, dependency_fn, named_key=named_key, target_type=dep_type, scope=scope
+        )
+    else:
+        provider = build_provider(fn, key=dep_type, scope=scope, sync_to_thread=sync_to_thread)
+    dependencies.setdefault(dep_type, provider)
 
 
 def get_app_logging_config(app: "Litestar") -> Any | None:
@@ -395,6 +409,23 @@ def create_static_assets_router(
     if "allow_symlinks_outside_directory" in _STATIC_ROUTER_PARAMS:
         kwargs["allow_symlinks_outside_directory"] = False
     return create_static_files_router(**kwargs)
+
+
+def _build_type_alias_provider(
+    provider_cls: Any, dependency_fn: Any, *, named_key: str, target_type: type[Any], scope: str
+) -> Any:
+    target_any: Any = target_type
+    value_annotation = Annotated[target_any, dependency_fn(key=named_key, kind="named")]
+
+    def provide_by_type(value: Any) -> Any:
+        return value
+
+    provide_by_type.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        parameters=[inspect.Parameter("value", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=value_annotation)],
+        return_annotation=target_type,
+    )
+    provide_by_type.__annotations__ = {"value": value_annotation, "return": target_type}
+    return provider_cls(provide_by_type, key=target_type, kind="type", scope=scope, sync_to_thread=False)
 
 
 def _try_import(module_name: str, last_error: ImportError | None) -> tuple["ModuleType | None", ImportError | None]:

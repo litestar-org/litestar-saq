@@ -109,6 +109,34 @@ def test_register_type_provider_preserves_existing_user_override(monkeypatch: py
     assert app_config.dependencies[str] is sentinel
 
 
+def test_register_type_provider_aliases_named_dependency_when_supported(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeProvider:
+        def __init__(self, fn: Any, **kwargs: Any) -> None:
+            self.fn = fn
+            self.kwargs = kwargs
+
+    def fake_dependency(*, key: str, kind: str) -> tuple[str, str]:
+        return (key, kind)
+
+    monkeypatch.setattr(litestar.di, "Provider", FakeProvider, raising=False)
+    monkeypatch.setattr(litestar.di, "TypeDependency", object(), raising=False)
+    monkeypatch.setattr(litestar.di, "Dependency", fake_dependency, raising=False)
+
+    app_config = types.SimpleNamespace(dependencies={})
+    register_type_provider(
+        app_config,  # type: ignore[arg-type]
+        dict,
+        lambda: {},
+        scope="handler",
+        named_key="task_queues",
+    )
+
+    provider = app_config.dependencies[dict]
+    assert isinstance(provider, FakeProvider)
+    assert provider.kwargs == {"key": dict, "kind": "type", "scope": "handler", "sync_to_thread": False}
+    assert provider.fn("delegated") == "delegated"
+
+
 def test_enable_app_debug_handles_writable_and_readonly_properties() -> None:
     class WritableApp:
         def __init__(self) -> None:

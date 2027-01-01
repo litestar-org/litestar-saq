@@ -387,6 +387,95 @@ def test_unused_dsn_queue_does_not_connect_or_error_in_testclient(dsn: str, capl
     assert not caplog.records
 
 
+def test_plugin_populates_and_refreshes_app_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    built_queues: list[MagicMock] = []
+
+    def fake_build_queue(self: QueueConfig, **_kwargs: Any) -> Any:
+        q = MagicMock()
+        q.name = self.name
+        q.connect = AsyncMock()
+        q.disconnect = AsyncMock()
+        self.broker_instance = object()
+        built_queues.append(q)
+        return q
+
+    monkeypatch.setattr(QueueConfig, "build_queue", fake_build_queue)
+    plugin = SAQPlugin(
+        SAQConfig(
+            queue_configs=[QueueConfig(dsn="redis://localhost:6379/0", name="default")], queues_state_key="saq_state"
+        )
+    )
+
+    @get("/state-check")
+    async def state_check(request: Request[Any, Any, Any], task_queues: NamedDependency[TaskQueues]) -> dict[str, bool]:
+        from_state = request.app.state["saq_state"]
+        return {
+            "matches_di": from_state.get("default") is task_queues.get("default"),
+            "matches_helper": plugin.get_queue("default", state=request.app.state) is task_queues.get("default"),
+        }
+
+    app = Litestar(route_handlers=[state_check], plugins=[plugin])
+    assert isinstance(app.state["saq_state"], TaskQueues)
+
+    with TestClient(app) as client:
+        assert client.get("/state-check").json() == {"matches_di": True, "matches_helper": True}
+    assert "saq_state" not in app.state
+
+    with TestClient(app) as client:
+        assert client.get("/state-check").json() == {"matches_di": True, "matches_helper": True}
+        assert app.state["saq_state"].get("default") is built_queues[1]
+
+    custom_sentinel = object()
+    preserved_app = Litestar(
+        route_handlers=[],
+        plugins=[SAQPlugin(SAQConfig(queues_state_key="saq_state"))],
+        state=app.state.__class__({"saq_state": custom_sentinel}),
+    )
+    assert preserved_app.state["saq_state"] is custom_sentinel
+
+
+@pytest.mark.skipif(getattr(litestar.di, "TypeDependency", None) is None, reason="TypeDependency requires Litestar 3")
+def test_type_dependency_aliases_named_override_and_skips_multi_plugin() -> None:
+    type_dependency = getattr(litestar.di, "TypeDependency")
+
+    class DummyQueue:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def connect(self) -> None:
+            return None
+
+        async def disconnect(self) -> None:
+            return None
+
+    custom_queues = TaskQueues(queues={"custom": DummyQueue("custom")})  # type: ignore[dict-item]
+
+    @get("/typed-override")
+    async def typed_override(queues: type_dependency[TaskQueues]) -> dict[str, str]:  # type: ignore[valid-type]
+        return {"queue": queues.get("custom").name}
+
+    override_app = Litestar(
+        route_handlers=[typed_override],
+        plugins=[SAQPlugin(SAQConfig())],
+        dependencies={
+            "task_queues": build_provider(
+                lambda: custom_queues, key="task_queues", scope="handler", sync_to_thread=False
+            )
+        },
+    )
+    with TestClient(override_app) as client:
+        assert client.get("/typed-override").json() == {"queue": "custom"}
+
+    multi_app = Litestar(
+        route_handlers=[],
+        plugins=[
+            SAQPlugin(SAQConfig(queues_dependency_key="queues_a", queues_state_key="queues_a")),
+            SAQPlugin(SAQConfig(queues_dependency_key="queues_b", queues_state_key="queues_b")),
+        ],
+    )
+    assert TaskQueues not in multi_app.dependencies
+
+
 @pytest.mark.skipif(getattr(litestar.di, "TypeDependency", None) is None, reason="TypeDependency requires Litestar 3")
 def test_type_dependency_injection_on_litestar_v3() -> None:
     type_dependency = getattr(litestar.di, "TypeDependency")

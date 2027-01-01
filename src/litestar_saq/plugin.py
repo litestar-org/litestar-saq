@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from click import Group
     from litestar import Controller, Litestar
     from litestar.config.app import AppConfig
+    from litestar.datastructures import State
     from saq.queue.base import Queue
     from saq.types import Context, Function, ReceivesContext
 
@@ -59,6 +60,7 @@ class SAQPlugin(InitPlugin, CLIPlugin):
         self._queues_connected: bool = False
         self._connected_owned_queues: list[Queue] = []
         self._connect_lock: asyncio.Lock | None = None
+        self._owns_state_entry: bool = False
 
     @property
     def config(self) -> "SAQConfig":
@@ -85,9 +87,13 @@ class SAQPlugin(InitPlugin, CLIPlugin):
 
         scope = resolve_outer_scope(app_config)
         provide_queues = self._resolve_queues_dependency()
-        queues_provider = build_provider(provide_queues, key=self._config.queues_dependency_key, scope=scope)
-        app_config.dependencies.setdefault(self._config.queues_dependency_key, queues_provider)
-        register_type_provider(app_config, TaskQueues, provide_queues, scope=scope)
+        named_key = self._config.queues_dependency_key
+        named_overridden = named_key in app_config.dependencies
+        queues_provider = build_provider(provide_queues, key=named_key, scope=scope)
+        app_config.dependencies.setdefault(named_key, queues_provider)
+        if sum(1 for plugin in app_config.plugins if isinstance(plugin, SAQPlugin)) <= 1:
+            type_scope = "handler" if named_overridden else scope
+            register_type_provider(app_config, TaskQueues, provide_queues, scope=type_scope, named_key=named_key)
 
         if self._config.web_enabled:
             app_config.route_handlers.append(
@@ -114,6 +120,13 @@ class SAQPlugin(InitPlugin, CLIPlugin):
 
         for key, value in self._config.signature_namespace.items():
             app_config.signature_namespace.setdefault(key, value)
+
+        state_key = self._config.queues_state_key
+        if state_key not in app_config.state:
+            app_config.state[state_key] = self.get_queues()
+            self._owns_state_entry = True
+        else:
+            self._owns_state_entry = False
 
         if self._enable_otel is None:
             self._enable_otel = self._config.should_enable_otel(plugins=app_config.plugins)
@@ -166,13 +179,13 @@ class SAQPlugin(InitPlugin, CLIPlugin):
         """Clear cached worker instances."""
         self._worker_instances = None
 
-    def get_queues(self) -> TaskQueues:
-        """Return the configured ``TaskQueues`` registry."""
-        return self._config.get_queues()
+    def get_queues(self, state: "State | None" = None) -> TaskQueues:
+        """Return the configured ``TaskQueues`` registry, preferring ``state`` when provided."""
+        return self._config.get_queues(state=state)
 
-    def get_queue(self, name: str) -> "Queue":
+    def get_queue(self, name: str, state: "State | None" = None) -> "Queue":
         """Return a single configured queue by ``name``."""
-        return self.get_queues().get(name)
+        return self.get_queues(state=state).get(name)
 
     @contextmanager
     def server_lifespan(self, app: "Litestar") -> "Generator[None, None, None]":
@@ -272,7 +285,9 @@ class SAQPlugin(InitPlugin, CLIPlugin):
                 self._queues_connected = True
             return queues
 
-    async def _on_startup(self) -> None:
+    async def _on_startup(self, app: "Litestar") -> None:
+        if self._owns_state_entry:
+            app.state[self._config.queues_state_key] = self.get_queues()
         owned = self._config.owned_queue_names()
         for name, worker in self.get_workers().items():
             await worker.on_app_startup()
@@ -280,7 +295,7 @@ class SAQPlugin(InitPlugin, CLIPlugin):
             if not worker.separate_process and name in owned and worker.queue not in self._connected_owned_queues:
                 self._connected_owned_queues.append(worker.queue)
 
-    async def _on_shutdown(self) -> None:
+    async def _on_shutdown(self, app: "Litestar") -> None:
         started_workers, self._started_workers = self._started_workers, []
         for worker in reversed(started_workers):
             try:
@@ -298,6 +313,8 @@ class SAQPlugin(InitPlugin, CLIPlugin):
                 logger.exception("Error disconnecting SAQ queue %s", queue.name)
         if connected_owned:
             self._config.reset_owned_queues()
+            if self._owns_state_entry:
+                app.state.pop(self._config.queues_state_key, None)
 
     def _get_otel_tracer(self) -> Any:
         if self._otel_tracer is None:

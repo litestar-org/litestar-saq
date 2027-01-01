@@ -34,7 +34,7 @@ version = "0.10.0"
 
 [project.optional-dependencies]
 cli = ["click"]
-hiredis = ["hiredis"]
+hiredis = ["redis[hiredis]>=4.2,<8.0"]  # Mirrors saq>=0.26.5 redis extra cap
 http = ["aiohttp"]
 otel = ["opentelemetry-api", "opentelemetry-sdk"]
 psycopg = ["psycopg[pool,binary]>=3.2.0"]

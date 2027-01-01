@@ -1526,7 +1526,7 @@ cli = [
     { name = "click" },
 ]
 hiredis = [
-    { name = "hiredis" },
+    { name = "redis", extra = ["hiredis"] },
 ]
 http = [
     { name = "aiohttp" },
@@ -1618,12 +1618,12 @@ test = [
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'http'" },
     { name = "click", marker = "extra == 'cli'" },
-    { name = "hiredis", marker = "extra == 'hiredis'" },
     { name = "litestar", specifier = ">=2.25.0" },
     { name = "opentelemetry-api", marker = "extra == 'otel'" },
     { name = "opentelemetry-sdk", marker = "extra == 'otel'" },
     { name = "psycopg", extras = ["pool", "binary"], marker = "extra == 'psycopg'", specifier = ">=3.2.0" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=4.2,<8.0" },
+    { name = "redis", extras = ["hiredis"], marker = "extra == 'hiredis'", specifier = ">=4.2,<8.0" },
     { name = "saq", specifier = ">=0.26.5" },
 ]
 provides-extras = ["cli", "hiredis", "http", "otel", "psycopg", "redis"]

@@ -4,7 +4,8 @@
 
 ### Added
 - `SAQConfig.logging_config` for configuring stdlib `dictConfig` mappings or picklable callables in standalone and spawned SAQ worker processes on Litestar 3 ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
-- `TypeDependency[TaskQueues]` registration alongside `NamedDependency[TaskQueues]` on Litestar 3, using `app_config.dependency_scopes[0]` when configured ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- `SAQConfig.queues_state_key` (default `"task_queues"`) storing the active `TaskQueues` registry on `app.state`, plus optional `state` support on `SAQConfig.get_queues()` and `SAQPlugin.get_queues()` / `get_queue()` ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- `TypeDependency[TaskQueues]` registration aliasing `queues_dependency_key` on Litestar 3 (suppressed when multiple `SAQPlugin` instances are registered), using `app_config.dependency_scopes[0]` when configured ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
 - `MissingDependencyError` (`LitestarSaqError`, `ImportError`) naming the required `litestar-saq[...]` extra for missing CLI, Redis, PostgreSQL, HTTP, and Litestar 2 logging dependencies ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
 - Optional `cli` extra (`click`) in `pyproject.toml` and a `test (litestar@main)` CI check ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
 
@@ -15,6 +16,7 @@
 - Made `ImproperConfigurationError` subclass `litestar.exceptions.ImproperlyConfiguredException` while keeping `str(exc)` unchanged. Handlers for `HTTPException` and `ValueError` now also catch it, and its `repr()` and `args` include the status code ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
 - Removed `__slots__` from `SAQPlugin` for Litestar 3 `CLIPlugin` compatibility ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
 - Removed module-level caching from `build_controller()` (caching on `SAQPlugin` instead) and `get_tracer()` (delegating directly to `litestar_saq.typing.trace.get_tracer`, which still returns a stub when OpenTelemetry is absent) ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Made `hiredis` extra standalone (`redis[hiredis]>=4.2,<8.0`) matching the `redis` extra cap, defaulted `HttpQueue` `json_serialize` to `litestar_saq.config.serializer`, batched PostgreSQL heartbeat updates with `AsyncCursor.executemany()`, ran fallback/HTTP heartbeat updates concurrently via `asyncio.gather()`, and mirrored PostgreSQL `min_size`/`max_size` from `broker_instance_options` into `PostgresQueue` options so pool startup does not overwrite them ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
 - Bumped `actions/upload-pages-artifact` from `5.0.0` to `5.0.1` and `amannn/action-semantic-pull-request` from `6.1.4` to `6.1.5` in CI workflows ([#139](https://github.com/litestar-org/litestar-saq/pull/139)).
 
 ### Deprecated

@@ -49,6 +49,10 @@ async def status(queues: TypeDependency[TaskQueues]) -> dict[str, int]:
     return {"queued": info["queued"]}
 ```
 
+### Application State Access
+
+`SAQPlugin` also stores the active `TaskQueues` registry on `app.state` under `SAQConfig.queues_state_key` (default `"task_queues"`), leaving any existing entry at that key intact. Guards, middleware, and hooks can read queues from `request.app.state` or pass `state` to `SAQPlugin.get_queues(state=request.app.state)`.
+
 ### Worker Logging Configuration
 
 Pass `SAQConfig(logging_config=...)` with a standard-library `logging.config.dictConfig` mapping or a picklable zero-argument callable to configure logging inside standalone and spawned worker processes. On Litestar 2, `litestar-saq` continues to fall back to `app.logging_config` when `SAQConfig.logging_config` is `None`.
