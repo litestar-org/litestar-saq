@@ -354,10 +354,8 @@ def enable_app_debug(app: "Litestar") -> bool:
 
 
 def is_v2_logging_config(logging_config: object) -> bool:
-    """Return ``True`` when ``logging_config`` is a Litestar 2 logging config instance."""
-    if logging_config is None:
-        return False
-    return type(logging_config).__module__.startswith("litestar.logging")
+    """Return ``True`` when ``logging_config`` is a Litestar 2 logging config or user subclass instance."""
+    return any(cls.__module__.startswith("litestar.logging") for cls in type(logging_config).__mro__)
 
 
 def is_v2_spawn_logging_config(logging_config: object) -> bool:

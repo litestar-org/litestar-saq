@@ -221,7 +221,7 @@ def test_should_enable_otel_raises_and_warns_when_forced_without_dependency(monk
 
 
 @pytest.mark.anyio
-async def test_provide_queues_disconnects_owned_queues_on_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_provide_queues_keeps_shared_queues_connected_on_exit(monkeypatch: pytest.MonkeyPatch) -> None:
     queue = MagicMock()
     queue.name = "owned"
     queue.connect = AsyncMock()
@@ -244,9 +244,9 @@ async def test_provide_queues_disconnects_owned_queues_on_exit(monkeypatch: pyte
 
     with pytest.raises(StopAsyncIteration):
         await anext(gen)
-    queue.disconnect.assert_awaited_once()
-    assert cfg.queue_instances is None
-    assert qc.broker_instance is None
+    queue.disconnect.assert_not_awaited()
+    assert cfg.get_queues().get("owned") is queue
+    assert qc.broker_instance is not None
 
 
 def test_filter_delete_queues_prunes_configs_and_instances() -> None:

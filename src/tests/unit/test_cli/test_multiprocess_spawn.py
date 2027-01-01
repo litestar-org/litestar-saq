@@ -1,19 +1,23 @@
 """Tests for pickle-safe multiprocessing spawn argument preparation."""
 
+import importlib
 import io
 import sys
 from multiprocessing.reduction import ForkingPickler
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from litestar import Litestar
 from redis.asyncio import from_url as redis_from_url
 
 from litestar_saq import QueueConfig, SAQConfig
+from litestar_saq._compat import is_v2_spawn_logging_config
 from litestar_saq.cli import (
     prepare_config_for_spawn,
     prepare_logging_config_for_spawn,
     requires_multiprocessing_safe_args,
+    run_saq_worker,
     run_worker_in_child,
 )
 from litestar_saq.exceptions import ImproperConfigurationError
@@ -147,6 +151,33 @@ def test_spawn_args_are_picklable_with_default_litestar_logging_config() -> None
 
     _target, args = ForkingPickler.loads(buf.getvalue())
     assert args[2] is not None
+
+
+@pytest.mark.skipif(not _HAS_V2_LOGGING, reason="Litestar 3 removes app.logging_config")
+@pytest.mark.parametrize("class_name", ["LoggingConfig", "StructLoggingConfig"])
+def test_prepare_logging_config_for_spawn_supports_user_subclasses(class_name: str) -> None:
+    base = getattr(importlib.import_module("litestar.logging.config"), class_name)
+    subclass = type("CustomLoggingConfig", (base,), {"__module__": "myapp.logging"})
+
+    prepared = prepare_logging_config_for_spawn(subclass())
+
+    assert is_v2_spawn_logging_config(prepared)
+    ForkingPickler.dumps(prepared)
+
+
+@pytest.mark.skipif(not _HAS_V2_LOGGING, reason="Litestar 3 removes app.logging_config")
+def test_run_saq_worker_configures_stdlib_logging_for_struct_config_subclass(monkeypatch: pytest.MonkeyPatch) -> None:
+    config_module = importlib.import_module("litestar.logging.config")
+    struct_config = type(
+        "CustomStructLoggingConfig",
+        (config_module.StructLoggingConfig,),
+        {"__module__": "myapp.logging", "configure": Mock()},
+    )(standard_lib_logging_config=Mock())
+    monkeypatch.setattr("litestar_saq.cli._run_worker_with_shutdown", AsyncMock())
+
+    run_saq_worker(Mock(separate_process=True), struct_config)
+
+    struct_config.standard_lib_logging_config.configure.assert_called_once_with()
 
 
 @pytest.mark.skipif(not _HAS_V2_LOGGING, reason="Litestar 3 removes app.logging_config")

@@ -1,16 +1,19 @@
 """Tests for ``SAQPlugin`` lifecycle, OTEL auto-detection, and configuration wiring."""
 
+import asyncio
 import inspect
 import logging
 import signal
+from collections.abc import AsyncGenerator
 from typing import Any, get_type_hints
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import litestar.di
 import pytest
-from litestar import Litestar, get
+from litestar import Litestar, Request, get
 from litestar.connection import ASGIConnection
 from litestar.di import NamedDependency
+from litestar.events import listener
 from litestar.exceptions import NotAuthorizedException
 from litestar.handlers import BaseRouteHandler
 from litestar.plugins import CLIPlugin, InitPlugin
@@ -211,7 +214,7 @@ def test_on_app_init_preserves_user_dependency_override() -> None:
         assert resp.json() == {"value": "custom"}
 
 
-def test_app_lifespan_connects_lazily_and_resets_only_owned_queues(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plugin_connects_lazily_and_resets_only_owned_queues(monkeypatch: pytest.MonkeyPatch) -> None:
     built_queues: list[MagicMock] = []
 
     def fake_build_queue(self: QueueConfig, **_kwargs: Any) -> Any:
@@ -278,6 +281,85 @@ def test_app_lifespan_connects_lazily_and_resets_only_owned_queues(monkeypatch: 
         user_queue.connect.assert_awaited_once()
     user_queue.disconnect.assert_not_awaited()
     assert external_plugin.config.queue_instances == {"external": user_queue}
+
+
+def test_worker_hooks_run_after_user_hooks_and_queues_disconnect_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    queue = MagicMock()
+    queue.name = "default"
+    queue.connect = AsyncMock(side_effect=lambda: events.append("connect"))
+    queue.disconnect = AsyncMock(side_effect=lambda: events.append("disconnect"))
+    worker = MagicMock(separate_process=False, queue=queue)
+    worker.on_app_startup = AsyncMock(side_effect=lambda: events.append("worker_startup"))
+    worker.on_app_shutdown = AsyncMock(side_effect=lambda: events.append("worker_shutdown"))
+    monkeypatch.setattr(QueueConfig, "build_queue", lambda _self, **_kwargs: queue)
+
+    plugin = SAQPlugin(SAQConfig(queue_configs=[QueueConfig(dsn="redis://localhost:6379/0", name="default")]))
+    monkeypatch.setattr(plugin, "get_workers", lambda: {"default": worker})
+
+    @listener("slow_event")
+    async def slow_listener() -> None:
+        await asyncio.sleep(0.05)
+        events.append("listener_done")
+
+    @get("/")
+    async def emit_event(request: Request[Any, Any, Any], task_queues: NamedDependency[TaskQueues]) -> dict[str, str]:
+        request.app.emit("slow_event")
+        return {"queue": task_queues.get("default").name}
+
+    async def user_startup() -> None:
+        events.append("user_startup")
+
+    async def user_shutdown() -> None:
+        events.append("user_shutdown")
+
+    app = Litestar(
+        route_handlers=[emit_event],
+        plugins=[plugin],
+        listeners=[slow_listener],
+        on_startup=[user_startup],
+        on_shutdown=[user_shutdown],
+    )
+    with TestClient(app) as client:
+        assert client.get("/").json() == {"queue": "default"}
+
+    assert events == [
+        "user_startup",
+        "worker_startup",
+        "connect",
+        "listener_done",
+        "user_shutdown",
+        "worker_shutdown",
+        "disconnect",
+    ]
+
+
+def test_failed_worker_startup_stops_only_started_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = MagicMock(on_app_startup=AsyncMock(), on_app_shutdown=AsyncMock())
+    failing = MagicMock(on_app_startup=AsyncMock(side_effect=RuntimeError("boom")), on_app_shutdown=AsyncMock())
+    plugin = SAQPlugin(SAQConfig())
+    monkeypatch.setattr(plugin, "get_workers", lambda: {"started": started, "failing": failing})
+
+    with pytest.raises(Exception), TestClient(Litestar(route_handlers=[], plugins=[plugin])):
+        pass
+
+    started.on_app_shutdown.assert_awaited_once()
+    failing.on_app_shutdown.assert_not_awaited()
+
+
+def test_plugin_uses_overridden_provide_queues() -> None:
+    class CustomConfig(SAQConfig):
+        async def provide_queues(self) -> AsyncGenerator[TaskQueues, None]:
+            queue = MagicMock()
+            queue.name = "custom"
+            yield TaskQueues(queues={"custom": queue})
+
+    @get("/")
+    async def queue_names(task_queues: NamedDependency[TaskQueues]) -> list[str]:
+        return list(task_queues.queues)
+
+    with TestClient(Litestar(route_handlers=[queue_names], plugins=[SAQPlugin(CustomConfig())])) as client:
+        assert client.get("/").json() == ["custom"]
 
 
 @pytest.mark.parametrize("dsn", ["redis://127.0.0.1:1/0", "postgresql://user:pass@127.0.0.1:1/db"])

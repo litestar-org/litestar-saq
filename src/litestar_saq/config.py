@@ -233,24 +233,15 @@ class SAQConfig:
         return False
 
     async def provide_queues(self) -> AsyncGenerator[TaskQueues, None]:
-        """Connect and yield the configured ``TaskQueues`` registry, disconnecting owned queues on exit."""
+        """Connect and yield the configured ``TaskQueues`` registry.
+
+        Queues are shared across callers and stay connected when the generator
+        exits. ``SAQPlugin`` disconnects owned queues at application shutdown.
+        """
         queues = self.get_queues()
-        owned = self.owned_queue_names()
-        connected_owned: list[Queue] = []
-        try:
-            for name, queue in queues.queues.items():
-                await queue.connect()
-                if name in owned:
-                    connected_owned.append(queue)
-            yield queues
-        finally:
-            for queue in reversed(connected_owned):
-                try:
-                    await queue.disconnect()
-                except Exception:
-                    logger.exception("Error disconnecting SAQ queue %s", queue.name)
-            if connected_owned:
-                self.reset_owned_queues()
+        for queue in queues.queues.values():
+            await queue.connect()
+        yield queues
 
     def filter_delete_queues(self, queues: list[str]) -> None:
         """Retain only queue configs and instances whose names are in ``queues``."""
