@@ -277,15 +277,20 @@ async def test_manager_dispatches_flush_on_owner_event_loop() -> None:
 
 
 async def test_batch_update_postgres_preserves_non_active_status() -> None:
-    executed: list[tuple[str, dict[str, Any]]] = []
+    executed: list[tuple[str, list[dict[str, Any]]]] = []
+
+    class FakeCursor:
+        async def executemany(self, statement: Any, params_seq: list[dict[str, Any]]) -> None:
+            executed.append((statement.as_string(None), list(params_seq)))
 
     class FakeConn:
         @contextlib.asynccontextmanager
         async def transaction(self) -> Any:
             yield
 
-        async def execute(self, statement: Any, params: dict[str, Any]) -> None:
-            executed.append((statement.as_string(None), params))
+        @contextlib.asynccontextmanager
+        async def cursor(self) -> Any:
+            yield FakeCursor()
 
     class FakePool:
         @contextlib.asynccontextmanager
@@ -295,17 +300,47 @@ async def test_batch_update_postgres_preserves_non_active_status() -> None:
     queue = MagicMock()
     queue.jobs_table = Identifier("saq_jobs")
     queue.pool = FakePool()
-    queue.serialize.return_value = b"{}"
+    queue.serialize.side_effect = lambda job: f"payload-{job.key}".encode()
 
-    job = Mock(id="saq:job:default:k1", key="k1", scheduled=0, touched=0, status="active")
+    job1 = Mock(id="saq:job:default:k1", key="k1", scheduled=0, touched=0, status="active")
+    job2 = Mock(id="saq:job:default:k2", key="k2", scheduled=5, touched=0, status="active")
     manager = HeartbeatManager(queue=queue)
-    await manager._batch_update_postgres([job])
+    await manager._batch_update_postgres([job1, job2])
 
     assert len(executed) == 1
-    sql_text, params = executed[0]
+    sql_text, params_seq = executed[0]
     assert "AND status = 'active'" in sql_text
     assert "status = %(status)s" not in sql_text
-    assert params == {"job": b"{}", "key": "k1", "scheduled": 0}
+    assert params_seq == [
+        {"job": b"payload-k1", "key": "k1", "scheduled": 0},
+        {"job": b"payload-k2", "key": "k2", "scheduled": 5},
+    ]
+
+
+async def test_batch_update_fallback_runs_updates_concurrently(caplog: pytest.LogCaptureFixture) -> None:
+    started_first = asyncio.Event()
+    started_second = asyncio.Event()
+
+    async def first_update() -> None:
+        started_first.set()
+        await asyncio.wait_for(started_second.wait(), timeout=1.0)
+        msg = "transient http failure"
+        raise RuntimeError(msg)
+
+    async def second_update() -> None:
+        await asyncio.wait_for(started_first.wait(), timeout=1.0)
+        started_second.set()
+
+    job1 = Mock(id="j1", update=AsyncMock(side_effect=first_update))
+    job2 = Mock(id="j2", update=AsyncMock(side_effect=second_update))
+    manager = HeartbeatManager(queue=Mock())
+
+    with caplog.at_level(logging.WARNING, logger="litestar_saq.heartbeat"):
+        await manager._batch_update_fallback([job1, job2])
+
+    job1.update.assert_awaited_once()
+    job2.update.assert_awaited_once()
+    assert "Failed to update job j1" in caplog.text
 
 
 async def test_batch_update_redis_pipelines_and_notifies_concurrently() -> None:

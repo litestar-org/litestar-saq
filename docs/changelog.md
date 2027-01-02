@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.10.0
+
+### Added
+- `SAQConfig.logging_config` for configuring stdlib `dictConfig` mappings or picklable callables in standalone and spawned SAQ worker processes on Litestar 3 ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- `SAQConfig.queues_state_key` (default `"task_queues"`) storing the active `TaskQueues` registry on `app.state`, plus optional `state` support on `SAQConfig.get_queues()` and `SAQPlugin.get_queues()` / `get_queue()` ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- `TypeDependency[TaskQueues]` registration aliasing `queues_dependency_key` on Litestar 3 (suppressed when multiple `SAQPlugin` instances are registered), using `app_config.dependency_scopes[0]` when configured ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- `MissingDependencyError` (`LitestarSaqError`, `ImportError`) naming the required `litestar-saq[...]` extra for missing CLI, Redis, PostgreSQL, HTTP, and Litestar 2 logging dependencies ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Optional `cli` extra (`click`) in `pyproject.toml` and a `test (litestar@main)` CI check ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+
+### Changed
+- `SAQPlugin` connects queues lazily on first DI resolution (or in-process worker startup), disconnects `dsn`-created queues at application shutdown after user `on_shutdown` hooks and event listeners finish, and builds fresh queues on the next startup. Call `SAQPlugin.get_queue()` again after an application restart instead of keeping a `Queue` reference ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Dependencies and signature namespace entries registered by your application under the same name take precedence over the defaults from `SAQPlugin`. Also added `TypeDependency` to `SAQConfig.signature_namespace` when available on Litestar 3 ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Routed SAQ static UI assets through `create_static_assets_router` with explicit `allow_symlinks_outside_directory=False` on Litestar 3, and added progressive CLI compatibility preferring `rich-click` and `rich` when installed while falling back to plain `click`, `PlainConsole`, and `FallbackTable` ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Made `ImproperConfigurationError` subclass `litestar.exceptions.ImproperlyConfiguredException` while keeping `str(exc)` unchanged. Handlers for `HTTPException` and `ValueError` now also catch it, and its `repr()` and `args` include the status code ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Removed `__slots__` from `SAQPlugin` for Litestar 3 `CLIPlugin` compatibility ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Removed module-level caching from `build_controller()` (caching on `SAQPlugin` instead) and `get_tracer()` (delegating directly to `litestar_saq.typing.trace.get_tracer`, which still returns a stub when OpenTelemetry is absent) ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Made `hiredis` extra standalone (`redis[hiredis]>=4.2,<8.0`) matching the `redis` extra cap, defaulted `HttpQueue` `json_serialize` to `litestar_saq.config.serializer`, batched PostgreSQL heartbeat updates with `AsyncCursor.executemany()`, ran fallback/HTTP heartbeat updates concurrently via `asyncio.gather()`, and mirrored PostgreSQL `min_size`/`max_size` from `broker_instance_options` into `PostgresQueue` options so pool startup does not overwrite them ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Bumped `actions/upload-pages-artifact` from `5.0.0` to `5.0.1` and `amannn/action-semantic-pull-request` from `6.1.4` to `6.1.5` in CI workflows ([#139](https://github.com/litestar-org/litestar-saq/pull/139)).
+
+### Deprecated
+- Raising `ImproperlyConfiguredException` when `SAQConfig(enable_otel=True)` is set without `opentelemetry` installed is deprecated and will change to `MissingDependencyError` in `1.0.0` ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- `QueueConfig.multiprocessing_mode` and `Worker.multiprocessing_mode` have no runtime effect and are deprecated for removal in `1.0.0` ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+
+### Fixed
+- Supported Litestar 3 in `litestar workers run` and `litestar workers status` by removing direct `litestar.logging` / `app.logging_config` usage on Litestar 3 (keeping Litestar 2 support, including custom subclasses, behind a lazily imported shim) and enabling `DEBUG` on `saq` and `litestar_saq` loggers when `app.debug` is read-only ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Prevented double worker termination and re-entrant console output in `SAQPlugin.server_lifespan` signal handlers, and guarded signal registration when called off the main thread ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Logged failures in `SAQController.health`, `QueueConfig._is_instance_of` (narrowed to `ImportError` and `AttributeError`), and `terminate_worker_processes` ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Rejected bare strings passed to `QueueConfig.tasks` instead of iterating them character by character ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+- Removed private `litestar.cli._utils._format_is_enabled` usage ([#142](https://github.com/litestar-org/litestar-saq/pull/142)).
+
 ## 0.9.1
 
 ### Changed

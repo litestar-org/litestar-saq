@@ -3,17 +3,27 @@
 import asyncio
 import contextlib
 import copy
-import importlib
 import logging
 import logging.config
 import multiprocessing
 import signal
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, fields
 from multiprocessing.reduction import ForkingPickler
 from typing import TYPE_CHECKING, Any, cast
 
+from litestar_saq._compat import (
+    configure_v2_logging,
+    create_console,
+    enable_app_debug,
+    is_v2_logging_config,
+    is_v2_spawn_logging_config,
+    load_click_primitives,
+    load_litestar_cli_primitives,
+    load_table_cls,
+    prepare_v2_logging_config,
+    resolve_worker_logging_config,
+)
 from litestar_saq.exceptions import ImproperConfigurationError
 
 if TYPE_CHECKING:
@@ -21,7 +31,6 @@ if TYPE_CHECKING:
 
     from click import Group
     from litestar import Litestar
-    from litestar.logging.config import BaseLoggingConfig
 
     from litestar_saq.base import Worker
     from litestar_saq.config import SAQConfig
@@ -43,14 +52,13 @@ __all__ = (
     "terminate_worker_processes",
 )
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_SHUTDOWN_TIMEOUT = 5.0
 SHUTDOWN_BUFFER = 2.0
 
-_QUEUE_HANDLER_CLASSES = (
-    "litestar.logging.standard.QueueListenerHandler",
-    "logging.handlers.QueueHandler",
-    "logging.handlers.QueueListener",
-)
+_STDLIB_QUEUE_HANDLER_CLASSES = ("logging.handlers.QueueHandler", "logging.handlers.QueueListener")
+_WORKER_LOGGER_NAMES = ("saq", "litestar_saq")
 
 
 def get_max_shutdown_timeout(workers: "Collection[Worker]") -> float:
@@ -71,80 +79,56 @@ def get_max_shutdown_timeout(workers: "Collection[Worker]") -> float:
 
 def build_cli_app() -> "Group":
     """Build the ``litestar workers`` Click command group."""
-    from click import IntRange, group, option
-    from litestar.cli._utils import LitestarGroup, console
+    click_primitives = load_click_primitives()
+    litestar_cli = load_litestar_cli_primitives()
+    console = create_console()
 
-    @group(cls=LitestarGroup, name="workers", no_args_is_help=True)
+    @click_primitives.group(cls=litestar_cli.group, name="workers", no_args_is_help=True)
     def background_worker_group() -> None:
         """Manage background task workers."""
 
     @background_worker_group.command(name="run", help="Run background worker processes.")
-    @option(
+    @click_primitives.option(
         "--workers",
         help="The number of worker processes to start.",
-        type=IntRange(min=1),
+        type=click_primitives.int_range(min=1),
         default=1,
         required=False,
         show_default=True,
     )
-    @option(
+    @click_primitives.option(
         "--queues", help="List of queue names to process.", type=str, multiple=True, required=False, show_default=False
     )
-    @option("-v", "--verbose", help="Enable verbose logging.", is_flag=True, default=None, type=bool, required=False)
-    @option("-d", "--debug", help="Enable debugging.", is_flag=True, default=None, type=bool, required=False)
+    @click_primitives.option(
+        "-v", "--verbose", help="Enable verbose logging.", is_flag=True, default=None, type=bool, required=False
+    )
+    @click_primitives.option(
+        "-d", "--debug", help="Enable debugging.", is_flag=True, default=None, type=bool, required=False
+    )
     def run_worker(  # pyright: ignore[reportUnusedFunction]
         app: "Litestar", workers: int, queues: tuple[str, ...] | None, verbose: bool | None, debug: bool | None
     ) -> None:
         """Run background worker processes."""
         console.rule("[yellow]Starting SAQ Workers[/]", align="left")
-        if app.logging_config is not None:
-            app.logging_config.configure()
-        if debug is not None or verbose is not None:
-            app.debug = True
-        plugin = get_saq_plugin(app)
-        available_queues = [qc.name for qc in plugin.config.queue_configs]
-        if queues:
-            limited_start_up(plugin, list(queues))
-        workers_map = plugin.get_workers()
-        if not workers_map:
-            requested = ", ".join(queues) if queues else "<none>"
-            available = ", ".join(available_queues) if available_queues else "<none>"
-            msg = f"No configured queues matched selection ({requested}). Available queues: {available}."
-            raise ImproperConfigurationError(msg)
-
-        show_saq_info(app, workers, plugin)
-        managed_workers = list(workers_map.values())
-        managed_queue_names = list(workers_map.keys())
-        processes: list[multiprocessing.Process] = []
-        shutdown_timeout = get_max_shutdown_timeout(managed_workers)
-
-        requires_child_processes = workers > 1 or len(managed_queue_names) > 1
-        requires_safe_args = requires_child_processes and requires_multiprocessing_safe_args()
-        child_config = prepare_config_for_spawn(plugin.config) if requires_safe_args else plugin.config
-        child_logging_config = (
-            prepare_logging_config_for_spawn(app.logging_config) if requires_safe_args else app.logging_config
-        )
-
-        try:
-            processes.extend(_spawn_child_workers(managed_queue_names, workers, child_config, child_logging_config))
-            run_saq_worker(worker=managed_workers[0], logging_config=app.logging_config)
-        finally:
-            if processes:
-                _terminate_worker_processes(processes, timeout=shutdown_timeout)
+        _execute_run_worker(app, workers=workers, queues=queues, verbose=verbose, debug=debug)
 
     @background_worker_group.command(name="status", help="Check the status of currently configured workers and queues.")
-    @option("-v", "--verbose", help="Enable verbose logging.", is_flag=True, default=None, type=bool, required=False)
-    @option("-d", "--debug", help="Enable debugging.", is_flag=True, default=None, type=bool, required=False)
+    @click_primitives.option(
+        "-v", "--verbose", help="Enable verbose logging.", is_flag=True, default=None, type=bool, required=False
+    )
+    @click_primitives.option(
+        "-d", "--debug", help="Enable debugging.", is_flag=True, default=None, type=bool, required=False
+    )
     def worker_status(  # pyright: ignore[reportUnusedFunction]
         app: "Litestar", verbose: bool | None, debug: bool | None
     ) -> None:
         """Check the status of currently configured workers and queues."""
         console.rule("[yellow]Checking SAQ worker status[/]", align="left")
-        if app.logging_config is not None:
-            app.logging_config.configure()
-        if debug is not None or verbose is not None:
-            app.debug = True
         plugin = get_saq_plugin(app)
+        _apply_logging_config(resolve_worker_logging_config(app, plugin.config))
+        if debug or verbose:
+            enable_app_debug(app)
+            _enable_worker_debug_logging()
         show_saq_info(app, plugin.config.worker_processes, plugin)
 
     return background_worker_group
@@ -172,11 +156,11 @@ def get_saq_plugin(app: "Litestar") -> "SAQPlugin":
 
 def show_saq_info(app: "Litestar", workers: int, plugin: "SAQPlugin") -> None:  # pragma: no cover
     """Display SAQ version, debug mode, process count, and configured queue count."""
-    from litestar.cli._utils import _format_is_enabled, console  # pyright: ignore[reportPrivateUsage]
-    from rich.table import Table
     from saq import __version__ as saq_version
 
-    table = Table(show_header=False)
+    console = create_console()
+    table_cls = load_table_cls()
+    table = table_cls(show_header=False)
     table.add_column("title", style="cyan")
     table.add_column("value", style="bright_blue")
     table.add_row("SAQ version", saq_version)
@@ -186,21 +170,18 @@ def show_saq_info(app: "Litestar", workers: int, plugin: "SAQPlugin") -> None:  
     console.print(table)
 
 
-def run_saq_worker(worker: "Worker", logging_config: Any | None) -> None:
+def run_saq_worker(worker: "Worker", logging_config: Any | None, *, debug: bool = False) -> None:
     """Configure logging and execute a separate-process SAQ worker loop."""
-    from litestar.logging.config import StructLoggingConfig
-
-    if logging_config is not None:
-        logging_config.configure()
+    _apply_logging_config(logging_config)
+    if debug:
+        _enable_worker_debug_logging()
 
     if not worker.separate_process:
         return
 
     worker.configure_structlog_context()
-    if isinstance(logging_config, StructLoggingConfig) and logging_config.standard_lib_logging_config is not None:
-        logging_config.standard_lib_logging_config.configure()
-    if isinstance(logging_config, _SpawnLoggingConfig):
-        logging_config.configure_standard_lib_logging()
+    if is_v2_logging_config(logging_config) or is_v2_spawn_logging_config(logging_config):
+        configure_v2_logging(logging_config)
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
@@ -218,43 +199,36 @@ def requires_multiprocessing_safe_args() -> bool:
     return multiprocessing.get_start_method() != "fork"
 
 
-def prepare_logging_config_for_spawn(logging_config: "BaseLoggingConfig | None") -> Any | None:
+def prepare_logging_config_for_spawn(logging_config: Any | None) -> Any | None:
     """Return a pickle-safe logging config snapshot for spawned child worker processes.
+
+    Supports ``dict`` configurations for ``logging.config.dictConfig``, picklable
+    zero-argument callables, objects exposing ``configure()``, and Litestar 2
+    logging configurations.
 
     Raises:
         ImproperConfigurationError: If the logging config cannot be pickled.
     """
-    from litestar.logging.config import LoggingConfig, StructLoggingConfig
-
     if logging_config is None:
         return None
 
-    if isinstance(logging_config, LoggingConfig):
-        logging_module, log_dictconfig = _logging_config_to_dict(logging_config)
-        prepared: Any = _SpawnLoggingConfig(logging_config=log_dictconfig, logging_module=logging_module)
-    elif isinstance(logging_config, StructLoggingConfig):
-        structlog_config = _structlog_config_to_dict(logging_config)
-        standard_lib_logging_config = None
-        standard_lib_logging_module = "logging"
-        if logging_config.standard_lib_logging_config is not None:
-            standard_lib_logging_module, standard_lib_logging_config = _logging_config_to_dict(
-                logging_config.standard_lib_logging_config
-            )
-        prepared = _SpawnLoggingConfig(
-            structlog_config=structlog_config,
-            standard_lib_logging_config=standard_lib_logging_config,
-            standard_lib_logging_module=standard_lib_logging_module,
-        )
+    if is_v2_logging_config(logging_config):
+        prepared: Any = prepare_v2_logging_config(logging_config)
+    elif isinstance(logging_config, dict):
+        copied: dict[str, Any] = copy.deepcopy(cast("dict[str, Any]", logging_config))
+        _neutralize_stdlib_queue_handlers(copied)
+        prepared = copied
     else:
         prepared = logging_config
 
     try:
         ForkingPickler.dumps(prepared)
     except Exception as exc:
+        config_type_name = type(cast("object", logging_config)).__name__
         msg = (
-            f"{type(logging_config).__name__} cannot be pickled for multi-process SAQ workers. "
-            "Use Litestar LoggingConfig or StructLoggingConfig with pickle-safe custom callables, "
-            "or disable child worker processes."
+            f"{config_type_name} cannot be pickled for multi-process SAQ workers. "
+            "Use a stdlib dictConfig mapping, a picklable callable, or a Litestar 2 logging config "
+            "with pickle-safe callables, or disable child worker processes."
         )
         raise ImproperConfigurationError(msg) from exc
     return prepared
@@ -300,105 +274,19 @@ def prepare_config_for_spawn(config: "SAQConfig") -> "SAQConfig":
             setattr(qc, "_queue_class", queue_class)
 
 
-def run_worker_in_child(queue_name: str, config: "SAQConfig", logging_config: Any | None) -> None:
+def run_worker_in_child(queue_name: str, config: "SAQConfig", logging_config: Any | None, debug: bool = False) -> None:
     """Top-level multiprocessing target that rebuilds and runs a worker inside a child process."""
     from litestar_saq.plugin import SAQPlugin
 
     plugin = SAQPlugin(config=config)
     worker = plugin.get_workers()[queue_name]
-    run_saq_worker(worker, logging_config)
-
-
-@dataclass(slots=True)
-class _SpawnLoggingConfig:
-    """Pickle-safe logging config snapshot for worker child processes."""
-
-    logging_config: dict[str, Any] | None = None
-    logging_module: str = "logging"
-    structlog_config: dict[str, Any] | None = None
-    standard_lib_logging_config: dict[str, Any] | None = None
-    standard_lib_logging_module: str = "logging"
-
-    def configure(self) -> Callable[[str], Any]:
-        logger_factory: Callable[[str], Any] | None = None
-        if self.structlog_config is not None:
-            try:
-                import structlog
-            except ImportError as exc:
-                from litestar.exceptions import MissingDependencyException
-
-                msg = "structlog"
-                raise MissingDependencyException(msg) from exc
-            logger_factory = structlog.get_logger
-            structlog.configure(**self.structlog_config)
-        if self.logging_config is not None:
-            logger_factory = _configure_logging_dict(self.logging_module, self.logging_config)
-        if logger_factory is None:
-            logger_factory = logging.getLogger
-        return logger_factory
-
-    def configure_standard_lib_logging(self) -> Callable[[str], Any]:
-        if self.standard_lib_logging_config is not None:
-            return _configure_logging_dict(self.standard_lib_logging_module, self.standard_lib_logging_config)
-        return logging.getLogger
-
-
-def _configure_logging_dict(logging_module: str, logging_config: dict[str, Any]) -> Callable[[str], Any]:
-    if logging_module == "picologging":
-        try:
-            pico_logging = importlib.import_module("picologging")
-            pico_config = importlib.import_module("picologging.config")
-        except ImportError as exc:
-            from litestar.exceptions import MissingDependencyException
-
-            msg = "picologging"
-            raise MissingDependencyException(msg) from exc
-        get_logger = cast("Callable[[str], Any]", pico_logging.getLogger)
-        dict_config = pico_config.dictConfig
-    else:
-        get_logger = logging.getLogger
-        dict_config = logging.config.dictConfig
-
-    dict_config(copy.deepcopy(logging_config))
-    return get_logger
-
-
-def _is_queue_handler(handler: dict[str, Any]) -> bool:
-    handler_class = handler.get("class") or handler.get("()")
-    if isinstance(handler_class, str) and any(cls in handler_class for cls in _QUEUE_HANDLER_CLASSES):
-        return True
-    if isinstance(handler_class, type):
-        handler_path = f"{handler_class.__module__}.{handler_class.__qualname__}"
-        if any(cls in handler_path for cls in _QUEUE_HANDLER_CLASSES):
-            return True
-    return "listener" in handler
-
-
-def _neutralize_queue_handlers_for_spawn(logging_config: dict[str, Any]) -> None:
-    handlers = logging_config.get("handlers")
-    if not isinstance(handlers, dict):
-        return
-    typed_handlers = cast("dict[str, Any]", handlers)
-    for name, handler in list(typed_handlers.items()):
-        if not isinstance(handler, dict):
-            continue
-        handler_config = cast("dict[str, Any]", handler)
-        if not _is_queue_handler(handler_config):
-            continue
-        replacement: dict[str, Any] = {"class": "logging.StreamHandler"}
-        if "formatter" in handler_config:
-            replacement["formatter"] = handler_config["formatter"]
-        if "level" in handler_config:
-            replacement["level"] = handler_config["level"]
-        typed_handlers[name] = replacement
+    run_saq_worker(worker, logging_config, debug=debug)
 
 
 def terminate_worker_processes(
     processes: list[multiprocessing.Process], timeout: float = DEFAULT_SHUTDOWN_TIMEOUT, join_timeout: float = 1.0
 ) -> None:
     """Send ``SIGTERM`` to ``processes``, wait monotonically up to ``timeout``, then ``SIGKILL`` survivors."""
-    from litestar.cli._utils import console
-
     for proc in processes:
         if proc.is_alive():
             proc.terminate()
@@ -414,21 +302,118 @@ def terminate_worker_processes(
             try:
                 proc.kill()
                 proc.join(timeout=join_timeout)
-            except Exception:  # noqa: BLE001
-                console.print(f"[red]Error killing worker process: {proc.name}[/]")
+            except Exception:
+                logger.exception("Error killing worker process: %s", proc.name)
 
 
-_terminate_worker_processes = terminate_worker_processes
+def _execute_run_worker(
+    app: "Litestar", *, workers: int, queues: tuple[str, ...] | None, verbose: bool | None, debug: bool | None
+) -> None:
+    plugin = get_saq_plugin(app)
+    logging_config = resolve_worker_logging_config(app, plugin.config)
+    _apply_logging_config(logging_config)
+    debug_enabled = bool(debug or verbose)
+    if debug_enabled:
+        enable_app_debug(app)
+        _enable_worker_debug_logging()
+
+    available_queues = [qc.name for qc in plugin.config.queue_configs]
+    if queues:
+        limited_start_up(plugin, list(queues))
+    workers_map = plugin.get_workers()
+    if not workers_map:
+        requested = ", ".join(queues) if queues else "<none>"
+        available = ", ".join(available_queues) if available_queues else "<none>"
+        msg = f"No configured queues matched selection ({requested}). Available queues: {available}."
+        raise ImproperConfigurationError(msg)
+
+    show_saq_info(app, workers, plugin)
+    managed_workers = list(workers_map.values())
+    managed_queue_names = list(workers_map.keys())
+    processes: list[multiprocessing.Process] = []
+    shutdown_timeout = get_max_shutdown_timeout(managed_workers)
+
+    requires_child_processes = workers > 1 or len(managed_queue_names) > 1
+    requires_safe_args = requires_child_processes and requires_multiprocessing_safe_args()
+    child_config = prepare_config_for_spawn(plugin.config) if requires_safe_args else plugin.config
+    child_logging_config = prepare_logging_config_for_spawn(logging_config) if requires_safe_args else logging_config
+
+    try:
+        processes.extend(
+            _spawn_child_workers(managed_queue_names, workers, child_config, child_logging_config, debug=debug_enabled)
+        )
+        run_saq_worker(worker=managed_workers[0], logging_config=logging_config, debug=debug_enabled)
+    finally:
+        if processes:
+            terminate_worker_processes(processes, timeout=shutdown_timeout)
+
+
+def _format_is_enabled(value: Any) -> str:
+    return "[green]Enabled[/]" if value else "[red]Disabled[/]"
+
+
+def _apply_logging_config(logging_config: Any | None) -> None:
+    if logging_config is None:
+        return
+    if isinstance(logging_config, dict):
+        logging.config.dictConfig(copy.deepcopy(cast("dict[str, Any]", logging_config)))
+    elif callable(logging_config):
+        logging_config()
+    elif hasattr(logging_config, "configure"):
+        logging_config.configure()
+
+
+def _enable_worker_debug_logging() -> None:
+    for name in _WORKER_LOGGER_NAMES:
+        worker_logger = logging.getLogger(name)
+        worker_logger.setLevel(logging.DEBUG)
+        if not worker_logger.hasHandlers():
+            worker_logger.addHandler(logging.StreamHandler())
+
+
+def _is_stdlib_queue_handler(handler: dict[str, Any]) -> bool:
+    handler_class = handler.get("class") or handler.get("()")
+    if isinstance(handler_class, str) and any(cls in handler_class for cls in _STDLIB_QUEUE_HANDLER_CLASSES):
+        return True
+    if isinstance(handler_class, type):
+        handler_path = f"{handler_class.__module__}.{handler_class.__qualname__}"
+        if any(cls in handler_path for cls in _STDLIB_QUEUE_HANDLER_CLASSES):
+            return True
+    return "listener" in handler
+
+
+def _neutralize_stdlib_queue_handlers(logging_config: dict[str, Any]) -> None:
+    handlers = logging_config.get("handlers")
+    if not isinstance(handlers, dict):
+        return
+    typed_handlers = cast("dict[str, Any]", handlers)
+    for name, handler in list(typed_handlers.items()):
+        if not isinstance(handler, dict):
+            continue
+        handler_config = cast("dict[str, Any]", handler)
+        if not _is_stdlib_queue_handler(handler_config):
+            continue
+        replacement: dict[str, Any] = {"class": "logging.StreamHandler"}
+        if "formatter" in handler_config:
+            replacement["formatter"] = handler_config["formatter"]
+        if "level" in handler_config:
+            replacement["level"] = handler_config["level"]
+        typed_handlers[name] = replacement
 
 
 def _spawn_child_workers(
-    queue_names: list[str], workers: int, child_config: "SAQConfig", child_logging_config: Any | None
+    queue_names: list[str],
+    workers: int,
+    child_config: "SAQConfig",
+    child_logging_config: Any | None,
+    *,
+    debug: bool = False,
 ) -> list[multiprocessing.Process]:
     spawned: list[multiprocessing.Process] = []
     targets = queue_names * (workers - 1) + queue_names[1:]
     for queue_name in targets:
         proc = multiprocessing.Process(
-            target=run_worker_in_child, args=(queue_name, child_config, child_logging_config)
+            target=run_worker_in_child, args=(queue_name, child_config, child_logging_config, debug)
         )
         proc.start()
         spawned.append(proc)
@@ -515,43 +500,3 @@ async def _run_worker_with_shutdown(worker: "Worker") -> None:
                 worker.stop_heartbeat_manager()
         await worker.queue.disconnect()
         cleanup_handlers()
-
-
-def _logging_config_to_dict(logging_config: Any) -> tuple[str, dict[str, Any]]:
-    excluded_fields = {
-        "logging_module",
-        "configure_root_logger",
-        "exception_logging_handler",
-        "log_exceptions",
-        "propagate",
-        "traceback_line_limit",
-        "disable_stack_trace",
-    }
-    if not logging_config.configure_root_logger:
-        excluded_fields.add("root")
-    if logging_config.logging_module == "picologging":
-        excluded_fields.add("incremental")
-
-    log_dictconfig = {
-        item.name: copy.deepcopy(getattr(logging_config, item.name))
-        for item in fields(logging_config)
-        if getattr(logging_config, item.name) is not None and item.name not in excluded_fields
-    }
-    _neutralize_queue_handlers_for_spawn(log_dictconfig)
-    return cast("str", logging_config.logging_module), log_dictconfig
-
-
-def _structlog_config_to_dict(logging_config: Any) -> dict[str, Any]:
-    excluded_fields = {
-        "standard_lib_logging_config",
-        "log_exceptions",
-        "traceback_line_limit",
-        "exception_logging_handler",
-        "pretty_print_tty",
-        "disable_stack_trace",
-    }
-    return {
-        item.name: copy.deepcopy(getattr(logging_config, item.name))
-        for item in fields(logging_config)
-        if getattr(logging_config, item.name) is not None and item.name not in excluded_fields
-    }

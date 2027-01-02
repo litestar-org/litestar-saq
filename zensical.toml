@@ -1,6 +1,6 @@
 [project]
 site_name = "Litestar SAQ"
-site_description = "Litestar integration for SAQ (Simple Async Queue) background task queues"
+site_description = "Async background task queues, scheduled cron jobs, monitoring web UI, and SAQ workers for Litestar with Redis, PostgreSQL, and HTTP backends."
 site_author = "Litestar Organization"
 site_url = "https://litestar-org.github.io/litestar-saq/"
 repo_name = "litestar-org/litestar-saq"

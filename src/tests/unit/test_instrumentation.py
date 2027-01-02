@@ -20,8 +20,7 @@ from litestar_saq.instrumentation import (
 pytestmark = pytest.mark.anyio
 
 
-def test_get_tracer_caches_per_name_and_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(instrumentation, "_tracers", {})
+def test_get_tracer_delegates_to_trace_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     created: list[tuple[str, str | None]] = []
 
     def fake_get_tracer(name: str, version: str | None = None) -> object:
@@ -31,14 +30,21 @@ def test_get_tracer_caches_per_name_and_version(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(instrumentation.trace, "get_tracer", fake_get_tracer)
 
     t1 = get_tracer("svc_a", "1.0")
-    t2 = get_tracer("svc_a", "1.0")
-    t3 = get_tracer("svc_b", "1.0")
-    t4 = get_tracer("svc_a", "2.0")
+    t2 = get_tracer("svc_b", "2.0")
 
-    assert t1 is t2
-    assert t1 is not t3
-    assert t1 is not t4
-    assert created == [("svc_a", "1.0"), ("svc_b", "1.0"), ("svc_a", "2.0")]
+    assert t1 is not t2
+    assert created == [("svc_a", "1.0"), ("svc_b", "2.0")]
+
+
+def test_get_tracer_works_with_stub_without_opentelemetry(monkeypatch: pytest.MonkeyPatch) -> None:
+    from litestar_saq.typing import _SpanStub, _TraceModuleStub, _TracerStub
+
+    monkeypatch.setattr(instrumentation, "trace", _TraceModuleStub())
+    tracer = get_tracer("svc_stub")
+
+    assert isinstance(tracer, _TracerStub)
+    with tracer.start_as_current_span("demo") as span:
+        assert isinstance(span, _SpanStub)
 
 
 def test_inject_and_extract_trace_context(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -92,18 +92,173 @@ jobs:
           uv venv --python 3.12 /tmp/litestar-saq-smoke
           wheels=(dist/*.whl)
           uv pip install --python /tmp/litestar-saq-smoke/bin/python "${wheels[0]}"
+          uv pip uninstall --python /tmp/litestar-saq-smoke/bin/python click rich rich-click
           cd /tmp
           /tmp/litestar-saq-smoke/bin/python -I - <<'PY'
+          import sys
+          import warnings
+          from importlib.metadata import requires
           from importlib.resources import files
+          from importlib.util import find_spec
+
+          from litestar import Litestar
+          from litestar.exceptions import LitestarDeprecationWarning
+
+          warnings.simplefilter("error", LitestarDeprecationWarning)
 
           import litestar_saq
           from litestar_saq import HttpQueueOptions, QueueConfig, SAQConfig, SAQPlugin
+          from litestar_saq.cli import build_cli_app
+          from litestar_saq.exceptions import MissingDependencyError
+          from litestar_saq.instrumentation import get_tracer
 
-          assert HttpQueueOptions is not None
-          assert QueueConfig is not None
-          assert SAQConfig is not None
-          assert SAQPlugin is not None
-          assert files("litestar_saq").joinpath("py.typed").is_file()
+          unconditional_reqs = [req.split(";")[0].strip().lower() for req in (requires("litestar-saq") or []) if ";" not in req]
+          for forbidden in ("click", "rich", "rich-click", "uvicorn", "opentelemetry"):
+              if any(req.startswith(forbidden) for req in unconditional_reqs):
+                  raise RuntimeError(f"Unexpected unconditional requirement in wheel metadata: {forbidden}")
+
+          for optional_pkg in ("click", "rich", "rich_click", "uvicorn", "opentelemetry", "redis", "psycopg", "aiohttp"):
+              if find_spec(optional_pkg) is not None:
+                  raise RuntimeError(f"Unexpected optional dependency in bare install: {optional_pkg}")
+
+          if not files("litestar_saq").joinpath("py.typed").is_file():
+              raise RuntimeError("Missing py.typed marker in built wheel")
+
+          for web_enabled in (False, True):
+              app = Litestar(plugins=[SAQPlugin(SAQConfig(web_enabled=web_enabled))])
+              if app.plugins.get(SAQPlugin) is None:
+                  raise RuntimeError("SAQPlugin not registered")
+
+          tracer = get_tracer()
+          with tracer.start_as_current_span("smoke"):
+              pass
+
+          try:
+              build_cli_app()
+          except MissingDependencyError as exc:
+              if "litestar-saq[cli]" not in str(exc):
+                  raise RuntimeError(f"Unexpected MissingDependencyError message: {exc}") from exc
+          else:
+              raise RuntimeError("build_cli_app() should fail when click is not installed")
+
+          if "litestar_saq._v2" in sys.modules:
+              raise RuntimeError("litestar_saq._v2 should not be imported on bare app init")
+          PY
+
+  test_litestar_main:
+    name: "test (litestar@main)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Smoke-test bare install without click or extras on litestar@main
+        run: |
+          uv build
+          uv venv --python 3.12 /tmp/litestar-saq-smoke-v3
+          wheels=(dist/*.whl)
+          uv pip install --python /tmp/litestar-saq-smoke-v3/bin/python \
+            --prerelease=if-necessary \
+            "${wheels[0]}" \
+            "litestar @ git+https://github.com/litestar-org/litestar.git@main" \
+            "anyio>=4.10"
+          cd /tmp
+          /tmp/litestar-saq-smoke-v3/bin/python -I - <<'PY'
+          import sys
+          import warnings
+          from importlib.util import find_spec
+
+          from litestar import Litestar
+          from litestar.exceptions import LitestarDeprecationWarning
+
+          warnings.simplefilter("error", LitestarDeprecationWarning)
+
+          from litestar_saq import SAQConfig, SAQPlugin
+          from litestar_saq.cli import build_cli_app
+          from litestar_saq.exceptions import MissingDependencyError
+          from litestar_saq.instrumentation import get_tracer
+
+          for optional_pkg in ("click", "rich", "rich_click", "uvicorn", "opentelemetry"):
+              if find_spec(optional_pkg) is not None:
+                  raise RuntimeError(f"Unexpected optional dependency in bare litestar@main install: {optional_pkg}")
+
+          for web_enabled in (False, True):
+              app = Litestar(plugins=[SAQPlugin(SAQConfig(web_enabled=web_enabled))])
+              if app.plugins.get(SAQPlugin) is None:
+                  raise RuntimeError("SAQPlugin not registered")
+
+          tracer = get_tracer()
+          with tracer.start_as_current_span("smoke"):
+              pass
+
+          try:
+              build_cli_app()
+          except MissingDependencyError as exc:
+              if "litestar-saq[cli]" not in str(exc):
+                  raise RuntimeError(f"Unexpected MissingDependencyError message: {exc}") from exc
+          else:
+              raise RuntimeError("build_cli_app() should fail when click is not installed")
+
+          if "litestar_saq._v2" in sys.modules:
+              raise RuntimeError("litestar_saq._v2 was unexpectedly imported on bare litestar@main app init")
+          PY
+
+      - name: Install dependencies against litestar@main
+        run: |
+          uv sync --all-extras --dev --python 3.12
+          uv pip install --python .venv/bin/python \
+            --prerelease=if-necessary \
+            "litestar[cli,jinja,redis,standard,testing] @ git+https://github.com/litestar-org/litestar.git@main" \
+            "httpx<1" \
+            "anyio>=4.10"
+
+      - name: Run unit tests against litestar@main
+        run: uv run --no-sync pytest src/tests/unit -W error::litestar.exceptions.LitestarDeprecationWarning -n 2
+
+      - name: Run slotscheck against litestar@main
+        run: uv run --no-sync slotscheck src/litestar_saq/
+
+      - name: Verify _v2 module is not imported on litestar@main
+        run: |
+          uv run --no-sync python - <<'PY'
+          import sys
+          import warnings
+          from litestar import Litestar
+          from litestar.exceptions import LitestarDeprecationWarning
+
+          warnings.simplefilter("error", LitestarDeprecationWarning)
+
+          from litestar_saq import QueueConfig, SAQConfig, SAQPlugin
+          from litestar_saq.cli import build_cli_app, prepare_logging_config_for_spawn
+
+          app = Litestar(
+              plugins=[
+                  SAQPlugin(
+                      SAQConfig(
+                          web_enabled=True,
+                          queue_configs=[QueueConfig(dsn="redis://localhost:6379/0", name="default")],
+                      )
+                  )
+              ]
+          )
+          prepare_logging_config_for_spawn({"version": 1})
+          build_cli_app()
+
+          if "litestar_saq._v2" in sys.modules:
+              raise RuntimeError("litestar_saq._v2 was unexpectedly imported on litestar@main")
           PY
 
   test_python:

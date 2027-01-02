@@ -3,21 +3,12 @@
 import importlib
 import importlib.util
 import sys
-import warnings
 from pathlib import Path
 from shutil import rmtree
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import Any, Protocol
 
 import pytest
 from click.testing import CliRunner
-from litestar.cli._utils import _path_to_dotted_path
-
-from tests.unit.test_cli import APP_DEFAULT_CONFIG_FILE_CONTENT
-
-if TYPE_CHECKING:
-    from litestar.cli._utils import LitestarGroup
-
-warnings.filterwarnings("ignore", category=PendingDeprecationWarning)
 
 pytestmark = pytest.mark.anyio
 
@@ -33,6 +24,12 @@ class CreateAppFileFixture(Protocol):
     ) -> Path: ...
 
 
+def _path_to_dotted_path(path: Path) -> str:
+    if path.stem == "__init__":
+        path = path.parent
+    return ".".join(path.with_suffix("").parts)
+
+
 def _purge_module(module_names: list[str], path: str | Path) -> None:
     for name in module_names:
         sys.modules.pop(name, None)
@@ -45,10 +42,10 @@ def anyio_backend() -> str:
 
 
 @pytest.fixture
-def root_command() -> "LitestarGroup":
+def root_command() -> Any:
     import litestar.cli.main
 
-    return cast("LitestarGroup", importlib.reload(litestar.cli.main).litestar_group)
+    return importlib.reload(litestar.cli.main).litestar_group
 
 
 @pytest.fixture
@@ -75,7 +72,7 @@ def create_app_file(tmp_project_dir: Path, request: pytest.FixtureRequest) -> Cr
             base.joinpath("__init__.py").write_text(init_content)
 
         tmp_app_file = base / file
-        tmp_app_file.write_text(content or APP_DEFAULT_CONFIG_FILE_CONTENT)
+        tmp_app_file.write_text(content or "")
 
         if directory:
             request.addfinalizer(lambda: rmtree(directory))

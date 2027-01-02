@@ -6,46 +6,85 @@ authors = [{ name = "Cody Fincher", email = "cody@litestar.dev" }]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Web Environment",
+  "Framework :: AnyIO",
+  "Framework :: AsyncIO",
+  "Framework :: Litestar",
+  "Framework :: Litestar :: 2",
+  "Framework :: Litestar :: 3",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: MIT License",
+  "Intended Audience :: System Administrators",
   "Natural Language :: English",
   "Operating System :: OS Independent",
   "Programming Language :: Python",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: Implementation :: CPython",
   "Topic :: Internet :: WWW/HTTP",
+  "Topic :: Software Development :: Libraries :: Application Frameworks",
   "Topic :: Software Development :: Libraries :: Python Modules",
+  "Topic :: System :: Distributed Computing",
+  "Topic :: System :: Monitoring",
   "Typing :: Typed",
 ]
 dependencies = [
   "litestar>=2.25.0",
   "saq>=0.26.5",
 ]
-description = "Litestar integration for SAQ background task queues"
-keywords = ["background-jobs", "litestar", "queue", "saq", "task-queue", "workers"]
-license = { text = "MIT" }
+description = "Async background task queues, scheduled cron jobs, monitoring web UI, and SAQ workers for Litestar with Redis, PostgreSQL, and HTTP backends."
+keywords = [
+  "aiohttp",
+  "asgi",
+  "async-tasks",
+  "asyncio",
+  "background-jobs",
+  "background-tasks",
+  "cron",
+  "distributed-tasks",
+  "job-queue",
+  "litestar",
+  "litestar-plugin",
+  "monitoring",
+  "opentelemetry",
+  "postgres",
+  "postgresql",
+  "psycopg",
+  "redis",
+  "saq",
+  "scheduled-tasks",
+  "scheduler",
+  "task-queue",
+  "web-ui",
+  "workers",
+]
+license = "MIT"
+license-files = ["LICENSE"]
+maintainers = [{ name = "Litestar Developers", email = "hello@litestar.dev" }]
 name = "litestar-saq"
 readme = "README.md"
 requires-python = ">=3.11"
-version = "0.9.1"
+version = "0.10.0"
 
 [project.optional-dependencies]
-hiredis = ["hiredis"]
+cli = ["click"]
+hiredis = ["redis[hiredis]>=4.2,<8.0"]  # Mirrors saq>=0.26.5 redis extra cap
 http = ["aiohttp"]
 otel = ["opentelemetry-api", "opentelemetry-sdk"]
 psycopg = ["psycopg[pool,binary]>=3.2.0"]
-redis = ["redis>=4.2,<8.0"]
+redis = ["redis>=4.2,<8.0"]  # Mirrors saq>=0.26.5 redis extra cap
 
 [project.urls]
 Changelog = "https://litestar-org.github.io/litestar-saq/changelog/"
 Discord = "https://discord.gg/litestar"
 Documentation = "https://litestar-org.github.io/litestar-saq/"
+Funding = "https://github.com/sponsors/litestar-org"
 Homepage = "https://litestar-org.github.io/litestar-saq/"
 Issues = "https://github.com/litestar-org/litestar-saq/issues"
-Source = "https://github.com/litestar-org/litestar-saq"
+Repository = "https://github.com/litestar-org/litestar-saq"
 
 ######################
 # Build & Versioning #
@@ -58,7 +97,11 @@ requires = ["hatchling"]
 dev-mode-dirs = ["."]
 exclude = [
   "/.agents",
+  "/.envrc",
   "/.github",
+  "/.pdm-python",
+  "/.pre-commit-config.yaml",
+  "/.python-version",
   "/AGENTS.md",
   "/CLAUDE.md",
   "/GEMINI.md",
@@ -78,7 +121,7 @@ packages = ["src/litestar_saq"]
 allow_dirty = true
 commit = false
 commit_args = "--no-verify"
-current_version = "0.9.1"
+current_version = "0.10.0"
 ignore_missing_files = false
 ignore_missing_version = false
 message = "chore(release): bump to v{new_version}"
@@ -142,7 +185,6 @@ lint = [
   "pyright",
   "ruff",
   "slotscheck",
-  "types-click",
   "types-croniter",
   "types-redis",
   "zizmor>=1.28.0",
@@ -151,7 +193,7 @@ test = [
   "aiohttp",
   "anyio",
   "coverage[toml]",
-  "httpx",
+  "httpx>=0.29",
   "litestar[jinja,redis,standard]",
   "opentelemetry-api",
   "opentelemetry-sdk",
@@ -170,7 +212,7 @@ test = [
 # Testing #
 ###########
 [tool.pytest.ini_options]
-addopts = ["-ra", "-q", "--strict-markers", "--strict-config", "--dist", "loadgroup"]
+addopts = ["-ra", "-q", "--strict-markers", "--strict-config"]
 filterwarnings = [
   "ignore::DeprecationWarning:pkg_resources.*",
   "ignore::DeprecationWarning:xdist.*",
@@ -266,9 +308,7 @@ ignore = [
   "FBT",
   "ISC001",
   "PERF203",
-  "PGH003",
   "PLC0415",
-  "PLC2701",
   "PLR0913",
   "PLR0917",
   "PLR6301",

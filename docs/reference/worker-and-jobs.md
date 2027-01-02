@@ -2,7 +2,7 @@
 
 ```python
 from litestar_saq import CronJob, HeartbeatManager, Job, Worker, monitored_job
-from litestar_saq.exceptions import ImproperConfigurationError
+from litestar_saq.exceptions import ImproperConfigurationError, MissingDependencyError
 ```
 
 ## Worker and Job Types
@@ -33,6 +33,11 @@ from litestar_saq.exceptions import ImproperConfigurationError
 ## Exceptions
 
 ::: litestar_saq.exceptions.ImproperConfigurationError
+    options:
+      inherited_members: false
+      show_bases: true
+
+::: litestar_saq.exceptions.MissingDependencyError
     options:
       inherited_members: false
       show_bases: true

@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import warnings
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, tzinfo
@@ -15,7 +16,7 @@ from saq.types import Context
 from saq.worker import Worker as SaqWorker
 
 from litestar_saq.heartbeat import HeartbeatManager
-from litestar_saq.typing import OPENTELEMETRY_INSTALLED, Span, Tracer
+from litestar_saq.typing import OPENTELEMETRY_INSTALLED, STRUCTLOG_INSTALLED, Span, Tracer
 
 if TYPE_CHECKING:
     from saq.queue.base import Queue
@@ -41,13 +42,8 @@ class CronJob(SaqCronJob[Context]):
     meta: dict[str, Any] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
 
     def __post_init__(self) -> None:
-        self.function = self._get_or_import_function(self.function)  # pyright: ignore[reportIncompatibleMethodOverride]
-
-    @staticmethod
-    def _get_or_import_function(function_or_import_string: "str | Function[Context]") -> "Function[Context]":
-        if isinstance(function_or_import_string, str):
-            return cast("Function[Context]", import_string(function_or_import_string))
-        return function_or_import_string
+        if isinstance(self.function, str):
+            self.function = cast("Function[Context]", import_string(self.function))  # pyright: ignore[reportIncompatibleMethodOverride]
 
 
 class Worker(SaqWorker[Context]):
@@ -70,7 +66,7 @@ class Worker(SaqWorker[Context]):
         max_burst_jobs: Maximum jobs to process in burst mode.
         metadata: Arbitrary metadata registered with SAQ.
         separate_process: Run in a dedicated worker process when ``True`` (default).
-        multiprocessing_mode: Execution backend (``"multiprocessing"`` or ``"threading"``).
+        multiprocessing_mode: Deprecated no-op retained for compatibility until ``1.0.0``.
         shutdown_grace_period_s: Seconds to wait for running jobs before cancelling.
         cancellation_hard_deadline_s: Hard deadline in seconds for task cancellation.
         poll_interval: Queue polling interval in seconds for PostgreSQL queues.
@@ -108,6 +104,12 @@ class Worker(SaqWorker[Context]):
         enable_heartbeat_manager: bool = True,
         heartbeat_flush_interval: float = 30.0,
     ) -> None:
+        if multiprocessing_mode != "multiprocessing":
+            warnings.warn(
+                "`Worker.multiprocessing_mode` has no runtime effect and is deprecated for removal in 1.0.0.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         self.separate_process = separate_process
         self.multiprocessing_mode = multiprocessing_mode
         self._enable_otel = enable_otel and OPENTELEMETRY_INSTALLED
@@ -120,8 +122,8 @@ class Worker(SaqWorker[Context]):
         otel_before: list[Any] = [self._otel_before_process] if self._enable_otel else []
         otel_after: list[Any] = [self._otel_after_process] if self._enable_otel else []
         heartbeat_before: list[Any] = [self._inject_heartbeat_manager] if enable_heartbeat_manager else []
-        user_before = _normalize_hooks(before_process)
-        user_after = _normalize_hooks(after_process)
+        user_before = self._normalize_hooks(before_process)
+        user_after = self._normalize_hooks(after_process)
 
         kwargs: dict[str, Any] = {
             "id": id,
@@ -162,8 +164,6 @@ class Worker(SaqWorker[Context]):
 
     def configure_structlog_context(self) -> None:
         """Bind worker metadata to structlog contextvars when structlog is installed."""
-        from litestar_saq.typing import STRUCTLOG_INSTALLED
-
         if not STRUCTLOG_INSTALLED:
             return
 
@@ -249,12 +249,12 @@ class Worker(SaqWorker[Context]):
         if self._heartbeat_manager is not None:
             ctx["heartbeat_manager"] = self._heartbeat_manager  # type: ignore[typeddict-unknown-key]
 
-
-def _normalize_hooks(
-    hooks: "ReceivesContext[Context] | Collection[ReceivesContext[Context]] | None",
-) -> "list[ReceivesContext[Context]]":
-    if hooks is None:
-        return []
-    if callable(hooks):
-        return [hooks]
-    return list(hooks)
+    @staticmethod
+    def _normalize_hooks(
+        hooks: "ReceivesContext[Context] | Collection[ReceivesContext[Context]] | None",
+    ) -> "list[ReceivesContext[Context]]":
+        if hooks is None:
+            return []
+        if callable(hooks):
+            return [hooks]
+        return list(hooks)

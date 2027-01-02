@@ -37,6 +37,26 @@ async def status(queues: NamedDependency[TaskQueues]) -> dict[str, int]:
     return {"queued": info["queued"]}
 ```
 
+On Litestar 3, `SAQPlugin` also registers `TaskQueues` by type so handlers can inject it with `TypeDependency[TaskQueues]`:
+
+```python
+from litestar.di import TypeDependency
+
+
+@get("/status")
+async def status(queues: TypeDependency[TaskQueues]) -> dict[str, int]:
+    info = await queues.get("default").info()
+    return {"queued": info["queued"]}
+```
+
+### Application State Access
+
+`SAQPlugin` also stores the active `TaskQueues` registry on `app.state` under `SAQConfig.queues_state_key` (default `"task_queues"`), leaving any existing entry at that key intact. Guards, middleware, and hooks can read queues from `request.app.state` or pass `state` to `SAQPlugin.get_queues(state=request.app.state)`.
+
+### Worker Logging Configuration
+
+Pass `SAQConfig(logging_config=...)` with a standard-library `logging.config.dictConfig` mapping or a picklable zero-argument callable to configure logging inside standalone and spawned worker processes. On Litestar 2, `litestar-saq` continues to fall back to `app.logging_config` when `SAQConfig.logging_config` is `None`.
+
 ### Pre-Created Queue Instances
 
 Pass a dictionary of already-constructed SAQ `Queue` instances to `SAQConfig(queue_instances={"default": my_queue})` when you want full ownership of queue construction (for example, wrapping queues in `InstrumentedQueue` or sharing test doubles).
@@ -93,4 +113,4 @@ When `structlog` is installed, `Worker.configure_structlog_context()` automatica
 - `separate_process`
 - `worker_meta_<key>` for each entry in `QueueConfig.metadata`
 
-When running multi-process workers under `spawn` or `forkserver`, `prepare_logging_config_for_spawn()` preserves `StructLoggingConfig` and its `standard_lib_logging_config` cleanly in child processes.
+When running multi-process workers under `spawn` or `forkserver`, `prepare_logging_config_for_spawn()` preserves `SAQConfig.logging_config` (and, on Litestar 2, `StructLoggingConfig` with its `standard_lib_logging_config`) in child processes.
