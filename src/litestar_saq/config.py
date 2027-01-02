@@ -420,9 +420,12 @@ class QueueConfig:
         if self.broker_type == "postgres":
             if self.dsn is not None and "manage_pool_lifecycle" not in options:
                 options["manage_pool_lifecycle"] = True
-            for size_key in ("min_size", "max_size"):
-                if size_key not in options and size_key in self.broker_instance_options:
-                    options[size_key] = self.broker_instance_options[size_key]
+            if "max_size" not in options and "max_size" in self.broker_instance_options:
+                options["max_size"] = self.broker_instance_options["max_size"]
+            if "min_size" not in options and "min_size" in self.broker_instance_options:
+                options["min_size"] = self.broker_instance_options["min_size"]
+                if "max_size" not in options:
+                    options["max_size"] = options["min_size"]
         return options
 
     def get_broker(self) -> Any:

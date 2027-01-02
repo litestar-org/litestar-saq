@@ -1,5 +1,6 @@
 """Tests for queue and plugin configuration objects."""
 
+import asyncio
 import importlib
 import logging
 import sys
@@ -11,7 +12,9 @@ import pytest
 from litestar.datastructures import State
 from litestar.di import NamedDependency
 from litestar.exceptions import ImproperlyConfiguredException
+from litestar.serialization import decode_json
 from saq.queue.http import HttpQueue
+from saq.queue.postgres import PostgresQueue
 
 import litestar_saq.exceptions
 from litestar_saq import HttpQueueOptions, PostgresQueueOptions, QueueConfig, SAQConfig, TaskQueues, startup_logger
@@ -276,6 +279,79 @@ def test_postgres_broker_instance_pool_sizes_mirror_into_broker_options() -> Non
     assert qc._broker_options["min_size"] == 2
     assert qc._broker_options["max_size"] == 12
     assert qc._broker_options["manage_pool_lifecycle"] is True
+
+
+@pytest.mark.parametrize(
+    ("broker_instance_options", "broker_options", "expected_min", "expected_max"),
+    [
+        ({"min_size": 10}, {}, 10, 10),
+        ({"min_size": 25}, {}, 25, 25),
+        ({"min_size": 25, "max_size": None}, {}, 25, None),
+        ({"min_size": 25}, {"max_size": 40}, 25, 40),
+        ({"min_size": 25}, {"max_size": None}, 25, None),
+    ],
+)
+def test_postgres_broker_instance_min_size_mirrors_max_size(
+    broker_instance_options: dict[str, Any], broker_options: dict[str, Any], expected_min: int, expected_max: int | None
+) -> None:
+    instance_opts = dict(broker_instance_options)
+    queue_opts = dict(broker_options)
+    qc = QueueConfig(
+        dsn="postgresql://user:pass@localhost:5432/db", broker_instance_options=instance_opts, broker_options=queue_opts
+    )
+
+    resolved = qc._broker_options
+
+    assert resolved["min_size"] == expected_min
+    assert resolved["max_size"] == expected_max
+    assert instance_opts == broker_instance_options
+    assert queue_opts == broker_options
+
+
+def test_postgres_broker_options_min_size_alone_does_not_mirror_max_size() -> None:
+    qc = QueueConfig(dsn="postgresql://user:pass@localhost:5432/db", broker_options={"min_size": 10})
+
+    resolved = qc._broker_options
+
+    assert resolved["min_size"] == 10
+    assert "max_size" not in resolved
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("broker_instance_options", "broker_options", "expected_min", "expected_max"),
+    [
+        ({"min_size": 10}, {}, 10, 10),
+        ({"min_size": 25}, {}, 25, 25),
+        ({"min_size": 25, "max_size": None}, {}, 25, 25),
+        ({"min_size": 25}, {"max_size": 40}, 25, 40),
+    ],
+)
+async def test_postgres_connect_resizes_pool_for_mirrored_min_size(
+    monkeypatch: pytest.MonkeyPatch,
+    broker_instance_options: dict[str, Any],
+    broker_options: dict[str, Any],
+    expected_min: int,
+    expected_max: int,
+) -> None:
+    qc = QueueConfig(
+        dsn="postgresql://user:pass@localhost:5432/db",
+        broker_instance_options=broker_instance_options,
+        broker_options=broker_options,
+    )
+    queue = cast("PostgresQueue", qc.build_queue(dump=serializer, load=decode_json))
+
+    async def fake_open() -> None:
+        queue.pool._lock = asyncio.Lock()
+
+    monkeypatch.setattr(queue.pool, "open", fake_open)
+    monkeypatch.setattr(queue.pool, "run_task", Mock())
+    monkeypatch.setattr(queue, "init_db", AsyncMock())
+
+    await queue.connect()
+
+    assert queue.pool.min_size == expected_min
+    assert queue.pool.max_size == expected_max
 
 
 def test_http_queue_defaults_json_serialize_to_serializer() -> None:
