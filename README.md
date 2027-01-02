@@ -1,20 +1,14 @@
-<div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-inline-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-inline-light.svg">
-    <img alt="Litestar SAQ" src="docs/assets/banner-inline-light.svg" width="520">
-  </picture>
-  <p><strong>Async background task queues, cron schedules, and SAQ workers for <a href="https://litestar.dev/">Litestar</a>.</strong></p>
-  <p>
-    <a href="https://pypi.org/project/litestar-saq/">PyPI</a> ·
-    <a href="https://litestar-org.github.io/litestar-saq/">Documentation</a> ·
-    <a href="https://litestar-org.github.io/litestar-saq/getting-started/quickstart/">Quickstart</a> ·
-    <a href="https://litestar-org.github.io/litestar-saq/guides/brokers/">Brokers</a> ·
-    <a href="https://litestar-org.github.io/litestar-saq/guides/workers-and-cli/">Workers &amp; CLI</a> ·
-    <a href="https://litestar-org.github.io/litestar-saq/guides/web-ui/">Web UI</a> ·
-    <a href="https://discord.gg/litestar">Discord</a>
-  </p>
-</div>
+# Litestar SAQ
+
+**Async background task queues, cron schedules, and SAQ workers for [Litestar](https://litestar.dev/).**
+
+[PyPI](https://pypi.org/project/litestar-saq/) ·
+[Documentation](https://litestar-org.github.io/litestar-saq/) ·
+[Quickstart](https://litestar-org.github.io/litestar-saq/getting-started/quickstart/) ·
+[Brokers](https://litestar-org.github.io/litestar-saq/guides/brokers/) ·
+[Workers & CLI](https://litestar-org.github.io/litestar-saq/guides/workers-and-cli/) ·
+[Web UI](https://litestar-org.github.io/litestar-saq/guides/web-ui/) ·
+[Discord](https://discord.gg/litestar)
 
 ---
 
